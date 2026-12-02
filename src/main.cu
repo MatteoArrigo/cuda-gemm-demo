@@ -19,6 +19,7 @@
 #include "kernels/08_async_pipeline.cuh"
 #include "kernels/08_async_pipeline.cuh"
 #include "kernels/09_wmma.cuh"
+#include "kernels/10_mma_ptx.cuh"
 //@@KERNEL_INCLUDES@@
 
 // Everything a launcher needs. A/B point to float (Part 1) or __half (Part 2) data.
@@ -66,6 +67,12 @@ static std::vector<KernelInfo> registry() {
     launch_k08<4>((const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
   r.push_back({9, "wmma", true, 128, 128, 32, [](const GemmArgs& a) {
     launch_k09((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({10, "mma_ptx_4stage", true, 128, 128, 32, [](const GemmArgs& a) {
+    launch_k10<128, 128, 32, 64, 32, 4>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({1002, "mma_ptx_2stage", true, 128, 128, 32, [](const GemmArgs& a) {
+    launch_k10<128, 128, 32, 64, 32, 2>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({1003, "mma_ptx_3stage", true, 128, 128, 32, [](const GemmArgs& a) {
+    launch_k10<128, 128, 32, 64, 32, 3>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
 //@@KERNEL_ENTRIES@@
   return r;
 }
