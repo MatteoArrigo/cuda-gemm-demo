@@ -80,13 +80,21 @@ inline double median(std::vector<float> v) {
 // Element-wise relative error is useless here: C entries are sums of random signs, so some
 // are ~0 and would blow up any ratio.
 // ---------------------------------------------------------------------------------------
+// Running max that never loses a NaN: once e is NaN it stays NaN, and a NaN d replaces any finite e.
+// (std::max(e, NaN) silently ignores the NaN; `if (!(d <= e)) e = d` forgets it on the next finite d.)
+// Callers compute rel = e / m and gate with `rel <= tol`, which is false for NaN.
+inline void track_max(double& e, double d) {
+  if (std::isnan(e)) return;
+  if (std::isnan(d) || d > e) e = d;
+}
+
 struct CompareResult { double max_abs_err; double max_ref; double rel_err; };
 
 inline CompareResult compare(const std::vector<float>& x, const std::vector<float>& ref) {
   double e = 0, m = 0;
   for (size_t i = 0; i < x.size(); ++i) {
     double d = std::fabs((double)x[i] - (double)ref[i]);
-    if (!(d <= e)) e = d;                       // also propagates NaN (NaN compare false)
+    track_max(e, d);                            // sticky NaN: a NaN anywhere makes the result NaN (-> FAIL)
     m = std::max(m, (double)std::fabs(ref[i]));
   }
   return {e, m, m > 0 ? e / m : e};

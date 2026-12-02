@@ -76,7 +76,7 @@ int main(int argc, char** argv) {
         double a = 0;
         for (int j = 0; j < lim; ++j) a += sc[j] * r16(hv[base + (size_t)j * D + d]);
         a /= sum;
-        e = std::max(e, std::fabs(a - (double)__half2float(got[base + (size_t)i * D + d])));
+        track_max(e, std::fabs(a - (double)__half2float(got[base + (size_t)i * D + d])));
         m = std::max(m, std::fabs(a));
       }
     }
@@ -91,7 +91,7 @@ int main(int argc, char** argv) {
       double e2 = 0, m2 = 0;
       for (size_t i = 0; i < n; ++i) {
         double a = __half2float(ref[i]), g = __half2float(got[i]);
-        if (!(std::fabs(a - g) <= e2)) e2 = std::fabs(a - g);
+        track_max(e2, std::fabs(a - g));
         m2 = std::max(m2, std::fabs(a));
       }
       ref_err = e2 / m2;

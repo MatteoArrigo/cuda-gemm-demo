@@ -221,7 +221,7 @@ int main(int argc, char** argv) {
         }
         double expect = alpha * acc + beta * hC[(size_t)i * N + j];
         if (ki->bias_relu) expect = std::max(0.0, expect + hBias[j]);
-        e = std::max(e, std::fabs(got[(size_t)i * N + j] - expect));
+        track_max(e, std::fabs(got[(size_t)i * N + j] - expect));
         m = std::max(m, std::fabs(expect));
       }
       cpu_rel = e / m;

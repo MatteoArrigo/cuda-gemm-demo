@@ -84,7 +84,7 @@ int main(int argc, char** argv) {
     double e = 0, m = 0;
     for (size_t i = 0; i < gf.size(); ++i) {
       double a = __half2float(gl[i]), g = __half2float(gf[i]);
-      if (!(std::fabs(a - g) <= e)) e = std::fabs(a - g);
+      track_max(e, std::fabs(a - g));
       m = std::max(m, std::fabs(a));
     }
     cross_err = e / m;
@@ -113,7 +113,7 @@ int main(int argc, char** argv) {
       for (auto& v : f) v = 0.5 * v * (1 + std::tanh(0.7978845608028654 * (v + 0.044715 * v * v * v)));
       Vd yy = gemm_cpu(f, hw2, hb2_, T, dff, dm); for (size_t i = 0; i < yy.size(); ++i) yy[i] += x2[i];
       double e2 = 0, m2 = 0;
-      for (size_t i = 0; i < yy.size(); ++i) { e2 = std::max(e2, std::fabs(yy[i] - __half2float(gf[i]))); m2 = std::max(m2, std::fabs(yy[i])); }
+      for (size_t i = 0; i < yy.size(); ++i) { track_max(e2, std::fabs(yy[i] - __half2float(gf[i]))); m2 = std::max(m2, std::fabs(yy[i])); }
       cpu_err = e2 / m2; ok = ok && cpu_err <= 1.5e-2;
     }
     status = ok ? "PASS" : "FAIL";

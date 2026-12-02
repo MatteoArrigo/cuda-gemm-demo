@@ -70,7 +70,7 @@ int main(int argc, char** argv) {
   for (int s = 0; s < 512; ++s) {
     st ^= st << 13; st ^= st >> 17; st ^= st << 5; int i = st % M; st ^= st << 13; st ^= st >> 17; st ^= st << 5; int j = st % N;
     double acc = 0; for (int k = 0; k < K; ++k) acc += (double)__half2float(a16[(size_t)i * K + k]) * __half2float(b16[(size_t)k * N + j]);
-    acc *= alpha; e = std::max(e, std::fabs(acc - g[(size_t)i * N + j])); m = std::max(m, std::fabs(acc));
+    acc *= alpha; track_max(e, std::fabs(acc - g[(size_t)i * N + j])); m = std::max(m, std::fabs(acc));
   }
   const double tol = 16.0 * std::sqrt((double)K) * std::ldexp(1.0, -24);
   const bool pass = cr.rel_err <= tol && e / m <= tol;
