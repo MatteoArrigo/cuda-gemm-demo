@@ -30,6 +30,9 @@
 #include "common.cuh"
 #include "ptx.cuh"
 
+// tanh-approximation GELU (GPT-2 / PyTorch approximate="tanh").
+__device__ __forceinline__ float gelu_tanh(float x) { return 0.5f * x * (1.f + tanhf(0.7978845608f * (x + 0.044715f * x * x * x))); }
+
 // Template extras (all default to the original behaviour):
 //   EDGE  : handle M not a multiple of BM, N of BN, K of BK. Out-of-range 16 B chunks are zero-filled
 //           (cp.async src-size 0) so they add 0 to the accumulators; epilogue stores are guarded.
@@ -152,10 +155,7 @@ k10_mma(const __half* __restrict__ A, const __half* __restrict__ B, float* __res
         if constexpr (EPI >= 2) {                       // FP16-output epilogues (fused bias / GELU / residual)
           float x = alpha * acc[mi][ni][2 * h + 0] + __half2float(biash[c]);
           float y = alpha * acc[mi][ni][2 * h + 1] + __half2float(biash[c + 1]);
-          if constexpr (EPI == 3) {
-            x = 0.5f * x * (1.f + tanhf(0.7978845608f * (x + 0.044715f * x * x * x)));
-            y = 0.5f * y * (1.f + tanhf(0.7978845608f * (y + 0.044715f * y * y * y)));
-          }
+          if constexpr (EPI == 3) { x = gelu_tanh(x); y = gelu_tanh(y); }
           if constexpr (EPI == 4) {
             float2 rr = __half22float2(*reinterpret_cast<const __half2*>(&Res[(size_t)r * N + c]));
             x += rr.x; y += rr.y;
@@ -212,7 +212,10 @@ inline void launch_k10_unfused_bias_relu(const __half* A, const __half* B, float
 //   epi: 2 = bias, 3 = bias + GELU, 4 = bias + residual.  X [M,K], W [K,N] row-major, bias [N] FP16.
 inline void gemm_f16_out(const __half* X, const __half* W, __half* Y, int M, int N, int K, int epi,
                          const __half* bias, const __half* residual, cudaStream_t s) {
-  if (epi == 2)      launch_k10<256, 128, 32, 64, 64, 3, 0, 2>(X, W, nullptr, M, N, K, 1.f, 0.f, s, nullptr, Y, bias, nullptr);
-  else if (epi == 3) launch_k10<256, 128, 32, 64, 64, 3, 0, 3>(X, W, nullptr, M, N, K, 1.f, 0.f, s, nullptr, Y, bias, nullptr);
-  else               launch_k10<256, 128, 32, 64, 64, 3, 0, 4>(X, W, nullptr, M, N, K, 1.f, 0.f, s, nullptr, Y, bias, residual);
+  switch (epi) {
+    case 2: launch_k10<256, 128, 32, 64, 64, 3, 0, 2>(X, W, nullptr, M, N, K, 1.f, 0.f, s, nullptr, Y, bias, nullptr); break;
+    case 3: launch_k10<256, 128, 32, 64, 64, 3, 0, 3>(X, W, nullptr, M, N, K, 1.f, 0.f, s, nullptr, Y, bias, nullptr); break;
+    case 4: launch_k10<256, 128, 32, 64, 64, 3, 0, 4>(X, W, nullptr, M, N, K, 1.f, 0.f, s, nullptr, Y, bias, residual); break;
+    default: fprintf(stderr, "gemm_f16_out: unknown epilogue %d (2, 3 or 4)\n", epi); exit(2);
+  }
 }

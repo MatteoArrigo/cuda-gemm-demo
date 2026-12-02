@@ -19,8 +19,6 @@
 #include "kernels/06_vectorized.cuh"
 #include "kernels/07_warptile.cuh"
 #include "kernels/08_async_pipeline.cuh"
-#include "kernels/08_async_pipeline.cuh"
-#include "kernels/08_async_pipeline.cuh"
 #include "kernels/09_wmma.cuh"
 #include "kernels/10_mma_ptx.cuh"
 //@@KERNEL_INCLUDES@@
@@ -49,9 +47,9 @@ static std::vector<KernelInfo> registry() {
     cublas_sgemm_rowmajor(g_cublas, (const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta); }});
   r.push_back({100, "cublas_gemmex_f16", true, 0, 0, 0, [](const GemmArgs& a) {
     cublas_gemmex_f16_rowmajor(g_cublas, (const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta); }});
-  r.push_back({1, "naive", false, 32, 32, 0, [](const GemmArgs& a) {
+  r.push_back({1, "naive", false, 0, 0, 0, [](const GemmArgs& a) {
     launch_k01((const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
-  r.push_back({2, "coalesced", false, 32, 32, 0, [](const GemmArgs& a) {
+  r.push_back({2, "coalesced", false, 0, 0, 0, [](const GemmArgs& a) {
     launch_k02((const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
   r.push_back({3, "smem_tiling", false, 32, 32, 32, [](const GemmArgs& a) {
     launch_k03((const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});

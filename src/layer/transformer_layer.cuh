@@ -67,7 +67,6 @@ inline void layernorm(const __half* x, const __half* g, const __half* b, __half*
 }
 
 // ---- separate epilogue kernels, used only by the library-composition baseline ----
-__device__ __forceinline__ float gelu_tanh(float x) { return 0.5f * x * (1.f + tanhf(0.7978845608f * (x + 0.044715f * x * x * x))); }
 // y = [gelu](y + bias) [+ residual]   (in place on y; FP16)
 __global__ void bias_act_res_kernel(__half* __restrict__ y, const __half* __restrict__ bias, const __half* __restrict__ res,
                                     int N, size_t total8, bool gelu) {

@@ -14,18 +14,12 @@ WANT = [  # (label, substring of the demangled name)
  ("k06_vectorized", "k06_vectorized"), ("k07_warptile", "k07_warptile"),
  ("k08_async_3stage", "k08_async<128, 128, 16, 32, 64, 3>"), ("k09_wmma", "k09_wmma"),
  ("k10_mma_ptx", "k10_mma<256, 128, 32, 64, 64, 3>")]
-KEY = ["LDG.E.128", "LDG.E", "STG.E.128", "LDS.128", "LDS", "STS.128", "STS", "LDGSTS", "LDSM", "HMMA", "FFMA", "BAR.SYNC", "LDL", "STL"]
 os.makedirs("docs/sass", exist_ok=True)
 rows = []
 for label, sub in WANT:
     name = next(n for n in funcs if sub in n)
     ins = re.findall(r"/\*[0-9a-f]{4}\*/\s+(?:@!?U?P\w\s+)?([A-Z0-9_.]+)", funcs[name])
-    cnt = collections.Counter()
-    for i in ins:
-        for k in KEY:
-            if i == k or (k in ("LDG.E","LDS","STS","LDGSTS","LDSM","HMMA","FFMA","LDL","STL") and i.startswith(k) and k not in ("LDG.E",)):
-                pass
-        cnt[i] += 1
+    cnt = collections.Counter(ins)
     def n(prefix): return sum(v for k, v in cnt.items() if k.startswith(prefix))
     row = dict(kernel=label, instrs=len(ins), LDG_128=n("LDG.E.128"), LDG_other=n("LDG") - n("LDG.E.128"),
                LDS_128=n("LDS.128"), LDS_other=n("LDS") - n("LDS.128"), STS=n("STS"), LDGSTS=n("LDGSTS"),
