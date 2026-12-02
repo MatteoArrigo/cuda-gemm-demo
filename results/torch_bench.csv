@@ -1,0 +1,53 @@
+kind,config,impl,ms,tflops
+attention,D64 H16 S2048 B4 causal=1,ours,1.146,29.97
+attention,D64 H16 S2048 B4 causal=1,flash,1.383,24.84
+attention,D64 H16 S2048 B4 causal=1,mem_efficient,2.45,14.02
+attention,D64 H16 S2048 B4 causal=1,cudnn,1.058,32.47
+attention,D64 H16 S2048 B4 causal=1,math,86.535,0.4
+attention,D64 H16 S2048 B4 causal=0,ours,3.131,21.95
+attention,D64 H16 S2048 B4 causal=0,flash,2.197,31.27
+attention,D64 H16 S2048 B4 causal=0,mem_efficient,4.361,15.76
+attention,D64 H16 S2048 B4 causal=0,cudnn,2.007,34.24
+attention,D64 H16 S2048 B4 causal=0,math,65.229,1.05
+attention,D64 H16 S4096 B2 causal=1,ours,3.37,20.39
+attention,D64 H16 S4096 B2 causal=1,flash,2.77,24.81
+attention,D64 H16 S4096 B2 causal=1,mem_efficient,4.944,13.9
+attention,D64 H16 S4096 B2 causal=1,cudnn,2.293,29.97
+attention,D64 H16 S4096 B2 causal=1,math,126.176,0.54
+attention,D64 H16 S4096 B2 causal=0,ours,4.958,27.72
+attention,D64 H16 S4096 B2 causal=0,flash,4.108,33.46
+attention,D64 H16 S4096 B2 causal=0,mem_efficient,9.62,14.29
+attention,D64 H16 S4096 B2 causal=0,cudnn,3.958,34.72
+attention,D64 H16 S4096 B2 causal=0,math,113.568,1.21
+attention,D128 H32 S2048 B2 causal=1,ours,4.328,15.88
+attention,D128 H32 S2048 B2 causal=1,flash,3.158,21.76
+attention,D128 H32 S2048 B2 causal=1,mem_efficient,5.552,12.38
+attention,D128 H32 S2048 B2 causal=1,cudnn,2.597,26.46
+attention,D128 H32 S2048 B2 causal=1,math,92.503,0.74
+attention,D128 H32 S2048 B2 causal=0,ours,6.708,20.49
+attention,D128 H32 S2048 B2 causal=0,flash,7.555,18.19
+attention,D128 H32 S2048 B2 causal=0,mem_efficient,10.306,13.34
+attention,D128 H32 S2048 B2 causal=0,cudnn,4.678,29.38
+attention,D128 H32 S2048 B2 causal=0,math,77.749,1.77
+attention,D128 H32 S4096 B1 causal=1,ours,5.376,25.57
+attention,D128 H32 S4096 B1 causal=1,flash,4.737,29.01
+attention,D128 H32 S4096 B1 causal=1,mem_efficient,9.745,14.1
+attention,D128 H32 S4096 B1 causal=1,cudnn,4.287,32.06
+attention,D128 H32 S4096 B1 causal=1,math,169.416,0.81
+attention,D128 H32 S4096 B1 causal=0,ours,9.139,30.08
+attention,D128 H32 S4096 B1 causal=0,flash,9.653,28.47
+attention,D128 H32 S4096 B1 causal=0,mem_efficient,17.994,15.28
+attention,D128 H32 S4096 B1 causal=0,cudnn,7.655,35.91
+attention,D128 H32 S4096 B1 causal=0,math,142.329,1.93
+gemm_gelu,8192x1024x4096,ours,2.929,23.47
+gemm_gelu,8192x1024x4096,torch_eager,3.743,18.36
+gemm_residual,8192x4096x1024,ours,2.922,23.51
+gemm_residual,8192x4096x1024,torch_eager,2.981,23.05
+gemm_bias,8192x1024x3072,ours,2.164,23.82
+gemm_bias,8192x1024x3072,torch_eager,1.714,30.07
+layer,gpt2-medium-like B4 S2048,torch_eager,10.911,22.04
+layer,gpt2-medium-like B4 S2048,ours,9.046,26.59
+layer,gpt2-medium-like B2 S4096,torch_eager,13.933,19.73
+layer,gpt2-medium-like B2 S4096,ours,11.245,24.44
+layer,7B-class B2 S2048,torch_eager,79.819,21.52
+layer,7B-class B2 S2048,ours,64.718,26.55
