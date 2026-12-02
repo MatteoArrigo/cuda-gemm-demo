@@ -46,3 +46,14 @@ __device__ __forceinline__ void mma_m16n8k16_f16(float (&d)[4], const uint32_t (
       : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
       : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b[0]), "r"(b[1]));
 }
+
+// FP8 (sm_89+ / sm_120): mma.sync m16n8k32, E4M3 inputs, FP32 accumulate. Registers hold 4 packed fp8 each.
+// Fragment layout (PTX ISA): a0: row l/4, k 4*(l%4)+[0..3]; a1: row l/4+8; a2: row l/4, k 16+4*(l%4)+[0..3]; a3: row l/4+8.
+//   b0: k 4*(l%4)+[0..3], n l/4;  b1: k 16+4*(l%4)+[0..3].  A 16x32-byte tile loaded with ldmatrix.x4 (b16 view) gives
+//   exactly a0..a3, and a [n][k] tile with ldmatrix (no .trans) gives b0/b1 -- the same code as the FP16 kernels.
+__device__ __forceinline__ void mma_m16n8k32_e4m3(float (&d)[4], const uint32_t (&a)[4], const uint32_t (&b)[2]) {
+  asm volatile(
+      "mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\n"
+      : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
+      : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b[0]), "r"(b[1]));
+}
