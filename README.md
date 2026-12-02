@@ -115,14 +115,14 @@ Reading it straight: a from-scratch kernel **beats PyTorch's FlashAttention and 
 * **Correctness is independent**: FP64 CPU references on sampled rows/entries, FP16-rounded inputs, K-scaled tolerances ([`docs/correctness.md`](docs/correctness.md)). The process caught a real bug in my *baseline's* softmax — the fused kernel was right.
 * **Everything is reproducible** from CSVs in [`results/`](results/) and the commands below.
 
-## What this maps to
-| Role requirement | Where it is shown |
+## Skills demonstrated
+| Skill | Where it is shown |
 |---|---|
 | Low-level CUDA C++ / PTX / SASS | inline PTX for `cp.async`, `ldmatrix`, `mma` (FP16, FP8); SASS audit of every kernel ([`docs/sass_summary.md`](docs/sass_summary.md)) |
 | GEMM, attention, Tensor Cores, CUTLASS | §1–§3; CUTLASS 3.9 used as the measured baseline |
 | Nsight profiling, memory- vs compute-bound reasoning | ncu stall attribution, roofline from measured ceilings, traffic analysis of fusion ([`docs/ncu_findings.md`](docs/ncu_findings.md), [`docs/attention.md`](docs/attention.md)) |
-| Production-grade performance for research workloads | end-to-end layer, PyTorch ops, ragged shapes, fused epilogues |
-| Large-scale clusters / multi-GPU | **not covered — single-GPU laptop**. Porting notes for Hopper/datacenter Blackwell (TMA, `wgmma`, `tcgen05`, warp specialisation): [`docs/hopper_blackwell_port.md`](docs/hopper_blackwell_port.md) |
+| End-to-end performance work | end-to-end layer, PyTorch ops, ragged shapes, fused epilogues |
+| Multi-GPU | not covered yet (single-GPU machine). Porting notes for Hopper/datacenter Blackwell (TMA, `wgmma`, `tcgen05`, warp specialisation): [`docs/hopper_blackwell_port.md`](docs/hopper_blackwell_port.md) |
 
 ## Reproduce
 ```bash
