@@ -192,15 +192,13 @@ inline void launch_k10(const __half* A, const __half* B, float* C, int M, int N,
                        float alpha, float beta, cudaStream_t s, const float* bias = nullptr,
                        __half* Ch = nullptr, const __half* biash = nullptr, const __half* Res = nullptr) {
   constexpr size_t smem = (size_t)STAGES * (BM * BK + BK * BN) * sizeof(__half);
-  const bool aligned = (M % BM == 0) && (N % BN == 0) && (K % BK == 0);   // fast path: no predication
-  auto go = [&](auto kern) {
-    if (smem > 48 * 1024) CUDA_CHECK(cudaFuncSetAttribute(kern, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem));
-    const int gm = cdiv(M, BM), gn = cdiv(N, BN);
-    dim3 grid = GROUP > 0 ? dim3(gm * gn) : dim3(gn, gm);
-    kern<<<grid, (BM / WM) * (BN / WN) * 32, smem, s>>>(A, B, C, bias, M, N, K, alpha, beta, Ch, biash, Res);
-  };
-  if (aligned) go(k10_mma<BM, BN, BK, WM, WN, STAGES, false, GROUP, EPI>);
-  else         go(k10_mma<BM, BN, BK, WM, WN, STAGES, true, GROUP, EPI>);
+  auto fast = k10_mma<BM, BN, BK, WM, WN, STAGES, false, GROUP, EPI>;   // tile-aligned shapes: no predication
+  auto edge = k10_mma<BM, BN, BK, WM, WN, STAGES, true, GROUP, EPI>;
+  static const bool smem_ok = opt_in_smem(fast, smem) && opt_in_smem(edge, smem); (void)smem_ok;
+  const bool aligned = (M % BM == 0) && (N % BN == 0) && (K % BK == 0);
+  const int gm = cdiv(M, BM), gn = cdiv(N, BN);
+  const dim3 grid = GROUP > 0 ? dim3(gm * gn) : dim3(gn, gm);
+  (aligned ? fast : edge)<<<grid, (BM / WM) * (BN / WN) * 32, smem, s>>>(A, B, C, bias, M, N, K, alpha, beta, Ch, biash, Res);
 }
 
 // Unfused reference for the fusion experiment: GEMM, then a second kernel for bias + ReLU.

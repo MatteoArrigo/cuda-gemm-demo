@@ -237,7 +237,7 @@ template <int D, int BM, int BN, bool CAUSAL>
 inline void launch_flash_t(const AttnParams& p, cudaStream_t s) {
   constexpr size_t smem = (size_t)(BM * D + 4 * BN * D) * sizeof(__half);
   auto kern = flash_attn_fwd<D, BM, BN, CAUSAL>;
-  if (smem > 48 * 1024) CUDA_CHECK(cudaFuncSetAttribute(kern, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem));
+  static const bool smem_ok = opt_in_smem(kern, smem); (void)smem_ok;
   dim3 grid(cdiv(p.S, BM), p.H, p.B);
   kern<<<grid, BM * 2, smem, s>>>(p);
 }

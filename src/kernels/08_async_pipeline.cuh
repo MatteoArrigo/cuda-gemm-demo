@@ -131,7 +131,7 @@ inline void launch_k08(const float* A, const float* B, float* C, int M, int N, i
   constexpr int BM = 128, BN = 128, BK = 16, WM = 32, WN = 64;
   constexpr size_t smem = (size_t)STAGES * (BM * (BK + PAD) + BK * BN) * sizeof(float);
   auto kern = k08_async<BM, BN, BK, WM, WN, STAGES, PAD>;
-  if (smem > 48 * 1024) CUDA_CHECK(cudaFuncSetAttribute(kern, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem));
+  static const bool smem_ok = opt_in_smem(kern, smem); (void)smem_ok;
   dim3 grid(cdiv(N, BN), cdiv(M, BM));
   kern<<<grid, (BM / WM) * (BN / WN) * 32, smem, s>>>(A, B, C, M, N, K, alpha, beta);
 }

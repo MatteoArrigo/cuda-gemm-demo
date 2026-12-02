@@ -34,6 +34,15 @@
 // Integer ceil-division, used for grid sizes.
 __host__ __device__ constexpr int cdiv(int a, int b) { return (a + b - 1) / b; }
 
+// Opt a kernel in to more than 48 KB of dynamic shared memory. Launchers call it from a function-local
+// `static const bool` initialiser, so it runs once per kernel instantiation instead of on every (timed) launch.
+template <typename Kernel>
+inline bool opt_in_smem(Kernel kern, size_t bytes) {
+  if (bytes > 48 * 1024)
+    CUDA_CHECK(cudaFuncSetAttribute(kern, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)bytes));
+  return true;
+}
+
 // ---------------------------------------------------------------------------------------
 // Deterministic data: a tiny xorshift32 generator, values uniform in [-1, 1].
 // Fixed seed => identical inputs on every run, so numbers are reproducible.

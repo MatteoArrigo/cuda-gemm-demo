@@ -94,6 +94,6 @@ template <int BM = 256, int BN = 128, int BK = 64, int WM = 64, int WN = 64, int
 inline void launch_k13(const uint8_t* A, const uint8_t* Bt, float* C, int M, int N, int K, float alpha, cudaStream_t s = 0) {
   constexpr size_t smem = (size_t)STAGES * (BM * BK + BN * BK);
   auto kern = k13_fp8<BM, BN, BK, WM, WN, STAGES>;
-  if (smem > 48 * 1024) CUDA_CHECK(cudaFuncSetAttribute(kern, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem));
+  static const bool smem_ok = opt_in_smem(kern, smem); (void)smem_ok;
   kern<<<dim3(N / BN, M / BM), (BM / WM) * (BN / WN) * 32, smem, s>>>(A, Bt, C, M, N, K, alpha);
 }
