@@ -42,3 +42,6 @@ if(WITH_CUTLASS)
 endif()
 
 add_executable(devquery scripts/devquery.cu)
+
+add_executable(peaks scripts/peaks.cu)
+target_include_directories(peaks PRIVATE include)
