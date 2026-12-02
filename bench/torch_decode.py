@@ -37,8 +37,15 @@ def main():
     for cfg in a.configs.split(";"):
         B, Hq, Hkv, D, ctx, page = (int(x) for x in cfg.split(","))
         tag = f"B={B} Hq={Hq} Hkv={Hkv} G={Hq // Hkv} D={D} ctx={ctx} page={page}"
+        pages_per_seq = -(-ctx // page); n_pages = B * pages_per_seq
+        # pool (K+V) + gathered contiguous copy (K+V) + transient copies: skip if it cannot fit in free device memory.
+        # (On WSL2/WDDM an over-subscribed cudaMalloc does not fail: it silently spills to system memory and crawls.)
+        need = 2 * 2 * n_pages * Hkv * page * D * 2 * 1.25
+        free, _ = torch.cuda.mem_get_info()
+        if need > 0.85 * (free - flush.numel()):
+            print(f"RESULT impl=torch_all {tag} status=SKIP_MEM (needs {need / 1e9:.1f} GB)", flush=True)
+            continue
         try:
-            pages_per_seq = -(-ctx // page); n_pages = B * pages_per_seq
             perm = torch.randperm(n_pages, generator=g)
             table = perm.view(B, pages_per_seq).to(dev)
             kp = (torch.rand(n_pages, Hkv, page, D, device=dev, dtype=torch.float16) * 2 - 1) * 3

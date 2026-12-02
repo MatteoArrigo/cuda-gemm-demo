@@ -94,6 +94,8 @@ def main():
             for impl in ("v1", "v2", "v3"):
                 if ok[(impl, c)] != "PASS": continue
                 sampler.take(); r = run_decode(a.exe, impl, c, a.reps); add(impl, c, r, sampler.take())
+                if r["status"].startswith("SKIP"):          # uniform lengths can exceed 8 GB where the ragged check fit
+                    print(f"[r{rnd}] {impl} {c} {r['status']}", flush=True); continue
                 print(f"[r{rnd}] {impl} B={c[0]} G={c[1]//c[2]} D={c[3]} ctx={c[4]} page={c[5]} splits={r['splits']} {r['gbps']} GB/s", flush=True)
         if a.torch_python:
             spec = ";".join(",".join(str(x) for x in c) for c in cfgs)
