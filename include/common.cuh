@@ -1,0 +1,93 @@
+// common.cuh — error checking, timing, random init and comparison helpers shared by all kernels.
+#pragma once
+#include <cublas_v2.h>
+#include <cuda_fp16.h>
+#include <cuda_runtime.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+
+#define CUDA_CHECK(call)                                                                  \
+  do {                                                                                    \
+    cudaError_t err_ = (call);                                                            \
+    if (err_ != cudaSuccess) {                                                            \
+      fprintf(stderr, "CUDA error %s:%d: %s (%s)\n", __FILE__, __LINE__,                  \
+              cudaGetErrorString(err_), #call);                                           \
+      exit(1);                                                                            \
+    }                                                                                     \
+  } while (0)
+
+#define CUBLAS_CHECK(call)                                                                \
+  do {                                                                                    \
+    cublasStatus_t st_ = (call);                                                          \
+    if (st_ != CUBLAS_STATUS_SUCCESS) {                                                   \
+      fprintf(stderr, "cuBLAS error %s:%d: status %d (%s)\n", __FILE__, __LINE__,         \
+              (int)st_, #call);                                                           \
+      exit(1);                                                                            \
+    }                                                                                     \
+  } while (0)
+
+// Integer ceil-division, used for grid sizes.
+__host__ __device__ constexpr int cdiv(int a, int b) { return (a + b - 1) / b; }
+
+// ---------------------------------------------------------------------------------------
+// Deterministic data: a tiny xorshift32 generator, values uniform in [-1, 1].
+// Fixed seed => identical inputs on every run, so numbers are reproducible.
+// ---------------------------------------------------------------------------------------
+inline void fill_random(std::vector<float>& v, uint32_t seed) {
+  uint32_t s = seed ? seed : 1u;
+  for (auto& x : v) {
+    s ^= s << 13; s ^= s >> 17; s ^= s << 5;                 // xorshift32
+    x = (float)(s >> 8) * (2.0f / 16777216.0f) - 1.0f;       // 24 random bits -> [-1, 1)
+  }
+}
+
+// FP32 -> FP16 conversion on the device (used to build the FP16 inputs of Part 2).
+__global__ void f32_to_f16_kernel(const float* in, __half* out, size_t n) {
+  size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x;
+  if (i < n) out[i] = __float2half(in[i]);
+}
+
+// ---------------------------------------------------------------------------------------
+// Timing: cudaEvent pair around one launch. Optional L2 flush happens *outside* the timed
+// region by writing a buffer bigger than L2.
+// ---------------------------------------------------------------------------------------
+struct EventTimer {
+  cudaEvent_t a, b;
+  EventTimer() { CUDA_CHECK(cudaEventCreate(&a)); CUDA_CHECK(cudaEventCreate(&b)); }
+  ~EventTimer() { cudaEventDestroy(a); cudaEventDestroy(b); }
+  void start(cudaStream_t s = 0) { CUDA_CHECK(cudaEventRecord(a, s)); }
+  float stop(cudaStream_t s = 0) {
+    CUDA_CHECK(cudaEventRecord(b, s));
+    CUDA_CHECK(cudaEventSynchronize(b));
+    float ms; CUDA_CHECK(cudaEventElapsedTime(&ms, a, b));
+    return ms;
+  }
+};
+
+inline double median(std::vector<float> v) {
+  std::sort(v.begin(), v.end());
+  size_t n = v.size();
+  return n % 2 ? v[n / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]);
+}
+
+// ---------------------------------------------------------------------------------------
+// Comparison: max-norm error relative to max|ref|.   err = max_i |x_i - ref_i| / max_i |ref_i|
+// Element-wise relative error is useless here: C entries are sums of random signs, so some
+// are ~0 and would blow up any ratio.
+// ---------------------------------------------------------------------------------------
+struct CompareResult { double max_abs_err; double max_ref; double rel_err; };
+
+inline CompareResult compare(const std::vector<float>& x, const std::vector<float>& ref) {
+  double e = 0, m = 0;
+  for (size_t i = 0; i < x.size(); ++i) {
+    double d = std::fabs((double)x[i] - (double)ref[i]);
+    if (!(d <= e)) e = d;                       // also propagates NaN (NaN compare false)
+    m = std::max(m, (double)std::fabs(ref[i]));
+  }
+  return {e, m, m > 0 ? e / m : e};
+}
