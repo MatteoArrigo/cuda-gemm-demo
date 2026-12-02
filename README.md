@@ -10,7 +10,7 @@ reference, profiled with Nsight Compute, and benchmarked against **cuBLAS, CUTLA
 
 | What | Result | Proof |
 |---|---|---|
-| **FP16 Tensor Core GEMM** (kernel 10: swizzled smem + `cp.async` ring + `ldmatrix` + `mma.sync.m16n8k16`) | **30.7 TFLOPS @ 4096³ = 236× the naive kernel, 116 % of cuBLAS, 94 % of CUTLASS** (free-running; under ncu's locked clocks 92 % / 81 %) | [walkthrough](docs/gemm_walkthrough.md), ncu, SASS |
+| **FP16 Tensor Core GEMM** (kernel 10: swizzled smem + `cp.async` ring + `ldmatrix` + `mma.sync.m16n8k16`) | **30.7 TFLOPS @ 4096³ = 232× the naive kernel, 116 % of cuBLAS, 94 % of CUTLASS** (free-running; under ncu's locked clocks 92 % / 81 %) | [walkthrough](docs/gemm_walkthrough.md), ncu, SASS |
 | **FP8 (E4M3) GEMM** (`mma.sync.m16n8k32`) | **58 TFLOPS @ 4096³ = 1.9× my FP16 kernel, 1.7× cuBLAS FP16** · kernel matches an FP16 GEMM of the same quantised inputs to 1e-7 (checks the kernel, not FP8 quantisation error) | [`results/fp8_results.txt`](results/fp8_results.txt) |
 | **Fused attention** (FlashAttention-style, causal/full, D=64/128, any S) | **24–34 TFLOPS; 3.7–6× faster than unfused cuBLAS (up to 12× causal); ~70× less HBM traffic; 5× more accurate** | [docs/attention.md](docs/attention.md) |
 | **Full transformer layer** (fused epilogues + fused attention, one pipeline) | **1.3–3.3× faster than composing cuBLAS calls**; **1.2× faster than PyTorch 2.11 eager** (cuBLASLt + SDPA) on the same layer | [`results/layer_sweep.csv`](results/layer_sweep.csv) |

@@ -57,7 +57,9 @@ for k, n in ref:
     v = g[g.kernel_id == k].tflops; names.append(n); vals.append(float(v.iloc[0])); cols.append(REF)
 ax.bar(range(len(vals)), vals, color=cols); ax.set_yscale("log"); ax.set_xticks(range(len(vals))); ax.set_xticklabels(names, rotation=35, ha="right", fontsize=8)
 for i, v in enumerate(vals): ax.text(i, v * 1.08, f"{v:.1f}", ha="center", fontsize=8)
-ax.set_ylabel("TFLOPS @ 4096³ (log)"); ax.set_title("1  GEMM: 0.13 → 30.7 TFLOPS (236×), 116% of cuBLAS", fontsize=10, loc="left")
+tf = dict(zip(g.kernel_id, g.tflops)); first, best = tf[order[0][0]], tf[10]
+ax.set_ylabel("TFLOPS @ 4096³ (log)")
+ax.set_title(f"1  GEMM: {first:.2f} → {best:.1f} TFLOPS ({best / first:.0f}×), {100 * best / tf[100]:.0f}% of cuBLAS", fontsize=10, loc="left")
 ax = fig.add_subplot(gs[1]); s = at[(at.D == 64) & (at.causal == 1)]
 sp = [(S, s[(s.S == S) & (s.impl == "unfused")].median_ms.iloc[0] / s[(s.S == S) & (s.impl == "flash")].median_ms.iloc[0]) for S in sorted(s.S.unique())]
 ax.bar([str(a) for a, _ in sp], [b for _, b in sp], color=OURS)
