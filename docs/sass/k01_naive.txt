@@ -1,0 +1,22 @@
+# void k01_naive<32>(float const*, float const*, float*, int, int, int, float, float)
+# headline instruction: FFMA
+/*03c0*/                   LDG.E.CONSTANT R34, desc[UR4][R34.64]                                  &wr=0x3                  ?trans4;
+/*03d0*/                   LDG.E.CONSTANT R31, desc[UR4][R30.64]                                  &wr=0x5                  ?trans4;
+/*03e0*/                   LDG.E.CONSTANT R35, desc[UR4][R26.64+0x14]                             &wr=0x3                  ?trans4;
+/*03f0*/                   LDG.E.CONSTANT R30, desc[UR4][R26.64+0xc]                              &wr=0x5                  ?trans1;
+/*0400*/                   FFMA R37, R28, R11, R37                                                &req={2}                 ?WAIT3_END_GROUP;
+/*0410*/                   LDG.E.CONSTANT R28, desc[UR4][R26.64+0x4]                              &wr=0x4                  ?trans2;
+/*0420*/                   FFMA R37, R28, R32, R37                                                &req={4}                 ?trans1;
+/*0430*/                   IADD.64 R28, R24, R16                                                                           ?WAIT3_END_GROUP;
+/*0440*/                   FFMA R11, R36, R34, R37                                                &req={3}                 ?trans1;
+/*0450*/                   IADD.64 R32, R24, R20                                                                           ?trans2;
+/*0460*/                   LDG.E.CONSTANT R36, desc[UR4][R26.64+0x10]                             &wr=0x2                  ?trans1;
+/*0470*/                   FFMA R11, R30, R31, R11                                                &req={5}                 ?trans1;
+/*0480*/                   IADD.64 R30, R24.reuse, R18                                                                     ?trans2;
+/*0490*/                   LDG.E.CONSTANT R28, desc[UR4][R28.64]                                  &wr=0x2                  ?trans1;
+/*04a0*/                   IADD.64 R24, R24, R22                                                                           ?WAIT3_END_GROUP;
+/*04b0*/                   LDG.E.CONSTANT R34, desc[UR4][R26.64+0x18]                             &wr=0x3                  ?trans4;
+/*04c0*/                   LDG.E.CONSTANT R30, desc[UR4][R30.64]                                  &wr=0x4                  ?trans4;
+/*04d0*/                   LDG.E.CONSTANT R32, desc[UR4][R32.64]                                  &wr=0x3                  ?trans4;
+/*04e0*/                   LDG.E.CONSTANT R37, desc[UR4][R26.64+0x1c]                             &wr=0x5                  ?trans4;
+/*04f0*/                   LDG.E.CONSTANT R24, desc[UR4][R24.64]                                  &wr=0x5                  ?trans1;

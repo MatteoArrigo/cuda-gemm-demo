@@ -1,0 +1,22 @@
+# void k08_async<128, 128, 16, 32, 64, 3>(float const*, float const*, float*, int, int, int, float, float)
+# headline instruction: LDGSTS
+/*0400*/                   LEA.HI.X R15, R12, UR7, R19, 0x2, P4                                                            ?trans1;
+/*0410*/              @!PT LDS RZ, [RZ]                                                                                    ?trans1;
+/*0420*/              @!PT LDS RZ, [RZ]                                                                                    ?trans1;
+/*0430*/              @!PT LDS RZ, [RZ]                                                                                    ?trans1;
+/*0440*/                   LDGSTS.E.BYPASS.128 [R3], desc[UR16][R4.64]                            &rd=0x1                  ?trans1;
+/*0450*/                   IADD3 R13, PT, PT, R18, UR4, RZ                                                                 ?WAIT3_END_GROUP;
+/*0460*/                   LDGSTS.E.BYPASS.128 [R7], desc[UR16][R8.64]                            &rd=0x1                  ?trans4;
+/*0470*/                   LDGSTS.E.BYPASS.128 [R17+0x6000], desc[UR16][R10.64]                   &rd=0x1                  ?trans4;
+/*0480*/                   LDGSTS.E.BYPASS.128 [R13+0x6000], desc[UR16][R14.64]                   &rd=0x1                  ?trans2;
+/*0490*/                   LDGDEPBAR                                                              &wr=0x0                  ?trans1;
+/*04a0*/              @!P1 BRA 0x760                                                                                       ?trans5;
+/*04b0*/                   LOP3.LUT R5, R86, 0x10, RZ, 0xfc, !PT                                  &req={1}                 ?trans1;
+/*04c0*/                   HFMA2 R7, -RZ, RZ, 0, 0                                                                         ?trans1;
+/*04d0*/                   MOV R6, R24                                                                                     ?trans1;
+/*04e0*/                   LOP3.LUT R8, R76, 0x100, RZ, 0xfc, !PT                                                          ?trans1;
+/*04f0*/                   LDCU.64 UR18, c[0x0][0x380]                                            &wr=0x1                  ?trans1;
+/*0500*/                   SHF.L.U32 R9, R24, 0x2, RZ                                                                      ?trans2;
+/*0510*/                   IMAD.WIDE.U32 R2, R5.reuse, UR11, R6                                                            ?trans1;
+/*0520*/                   SHF.R.U32.HI R11, RZ, 0x5, R8                                                                   ?trans2;
+/*0530*/                   SHF.R.U32.HI R15, RZ, 0x2, R76                                                                  ?trans1;

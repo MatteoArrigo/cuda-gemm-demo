@@ -1,0 +1,22 @@
+# void k09_wmma<128, 128, 32, 64, 32>(__half const*, __half const*, float*, int, int, int, float, float)
+# headline instruction: HMMA
+/*0880*/                   LDSM.16.M88.4 R44, [R96]                                               &rd=0x2 &wr=0x3          ?trans4;
+/*0890*/                   LDSM.16.M88.4 R48, [R48]                                               &wr=0x4                  ?trans1;
+/*08a0*/                   LEA R96, R110, R104, 0x1                                               &req={2}                 ?WAIT6_END_GROUP;
+/*08b0*/                   LDSM.16.M88.4 R96, [R96]                                                                        ?trans1;
+/*08c0*/                   HMMA.16816.F32 R76, R40, R36, R76                                      &req={0}                 ?WAIT15_END_GROUP;
+/*08d0*/                   NOP                                                                                             ?trans1;
+/*08e0*/                   HMMA.16816.F32 R80, R40, R38, R80                                                               ?WAIT15_END_GROUP;
+/*08f0*/                   NOP                                                                                             ?trans1;
+/*0900*/                   HMMA.16816.F32 R84, R40, R4, R84                                                                ?WAIT15_END_GROUP;
+/*0910*/                   NOP                                                                                             ?trans1;
+/*0920*/                   HMMA.16816.F32 R16, R40, R6, R16                                                                ?trans8;
+/*0930*/                   IADD3 R41, PT, PT, R105, 0x1120, RZ                                                             ?trans2;
+/*0940*/                   LEA R40, R92, R103, 0x1                                                                         ?WAIT6_END_GROUP;
+/*0950*/                   HMMA.16816.F32 R28, R52, R36, R28                                      &req={1}                 ?WAIT15_END_GROUP;
+/*0960*/                   NOP                                                                                             ?trans1;
+/*0970*/                   HMMA.16816.F32 R60, R44, R36, R60                                      &req={3}                 ?WAIT15_END_GROUP;
+/*0980*/                   NOP                                                                                             ?trans1;
+/*0990*/                   HMMA.16816.F32 R64, R44, R38, R64                                                               ?WAIT15_END_GROUP;
+/*09a0*/                   NOP                                                                                             ?trans1;
+/*09b0*/                   HMMA.16816.F32 R68, R44, R4, R68                                                                ?WAIT15_END_GROUP;

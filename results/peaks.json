@@ -1,0 +1,6 @@
+{
+ "dram_copy_GBps": 328.4,
+ "fp16_mma_f32acc_tflops": 72.799,
+ "fp32_ffma_tflops": 16.722,
+ "method": "max of 3 runs of scripts/peaks.cu (register-only FFMA loop, register-only mma.sync loop, 1 GiB copy)"
+}
