@@ -54,6 +54,9 @@ struct DecodeParams {
 __device__ __forceinline__ float ex2f(float x) {             // 2^x via ex2.approx; 2^-inf = 0
   float y; asm("ex2.approx.ftz.f32 %0, %1;" : "=f"(y) : "f"(x)); return y;
 }
+__device__ __forceinline__ uint32_t pack_h2(float lo, float hi) {
+  __half2 h = __floats2half2_rn(lo, hi); return *reinterpret_cast<uint32_t*>(&h);
+}
 __device__ __forceinline__ void unpack8(const uint4& u, float (&f)[8]) {
   const __half2* h = reinterpret_cast<const __half2*>(&u);
 #pragma unroll
@@ -240,51 +243,267 @@ __global__ void __launch_bounds__(D) decode_combine_kernel(const DecodeParams p)
   p.o[row * D + d] = __float2half(L > 0.f ? A / L : 0.f);
 }
 
-constexpr int kDecodeStages = 4;
-inline int decode_tile_tokens(int D) { return D == 64 ? DecodeTile<64>::TT : DecodeTile<128>::TT; }
+// =====================================================================================================================
+// v3: the same decode step on Tensor Cores. Why: at G = 4..8 the CUDA-core kernel above spends ~64 FFMA + 8 butterfly
+// reductions per lane per 16 bytes of K (and 64 FFMA per 16 bytes of V); on this power-capped part (SM clock often
+// 1.2-1.9 GHz) that instruction stream, not DRAM, becomes the limit (ncu: DRAM 45 % busy, warps stalled on `wait` /
+// `short_scoreboard`, not on memory). Here the G query heads of a group are the M dimension of mma.m16n8k16 (padded
+// to 16 rows: half of the MMA is wasted at G = 8, which is irrelevant because the tensor pipe is nearly idle anyway):
+//   * Q (16 x D, rows >= G are zero) is loaded once straight into A-fragment registers.
+//   * Tile = 64 tokens, warp w owns tokens 16w..16w+15 of each tile:
+//       S[16 x 16] = Q · K_w^T       K tile [token][d] is "col" for the B operand -> ldmatrix.x4 (no .trans)
+//       online softmax on the S accumulators (row max over a quad, 2 shuffles)
+//       O[16 x D] += P · V_w         P repacked from the S accumulators into an A fragment (no smem round trip),
+//                                     V [token][d] = [k][n] -> ldmatrix.x4.trans     (same trick as flash_attn.cuh)
+//   * K/V tiles go through a cp.async ring (2 stages at D = 128: 2 x 32 KB; 3 at D = 64) with the 16-byte-chunk XOR
+//     swizzle  phys_chunk = chunk ^ (row & 7)  on every destination, so each ldmatrix phase hits 8 distinct banks groups.
+//   * The 4 warps' (m, l, O) are merged in shared memory and written either as the final output or as a split partial,
+//     in exactly the format of the CUDA-core kernel, so the split heuristic and decode_combine_kernel are shared.
+// =====================================================================================================================
+template <int D> struct DecodeTcTile {
+  static constexpr int TT = 64;                               // tokens per tile, 16 per warp
+  static constexpr int STAGES = D == 128 ? 2 : 3;
+  static constexpr int CPR = D / 8;                           // 16-byte chunks per row
+  static constexpr size_t kSmem = (size_t)STAGES * 2 * TT * D * sizeof(__half);
+};
+__device__ __forceinline__ int swz(int row, int chunk) { return chunk ^ (row & 7); }
 
 template <int D, int G>
-inline int decode_ctas_per_sm() {
+__global__ void __launch_bounds__(128) paged_decode_tc_kernel(const DecodeParams p) {
+  using T = DecodeTcTile<D>;
+  constexpr int TT = T::TT, STAGES = T::STAGES, CPR = T::CPR, KT = D / 16, NT = D / 8;
+  static_assert(G <= 16, "G heads must fit the 16 MMA rows");
+  extern __shared__ __align__(16) __half smem[];               // [STAGES][K|V][TT][D], swizzled 16-byte chunks
+  __shared__ float red_ml[4][16][2];
+
+  const int kvh = blockIdx.x, b = blockIdx.y, split = blockIdx.z;
+  const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5, g = lane >> 2, t4 = lane & 3;
+  const int len = p.seq_lens[b];
+  const int t0 = split * p.tokens_per_split;
+  const int t1 = min(len, t0 + p.tokens_per_split);
+  const int ntiles = t1 > t0 ? cdiv(t1 - t0, TT) : 0;
+  const int* bt = p.block_table + (size_t)b * p.max_pages;
+  const size_t page_stride = (size_t)p.Hkv * p.page_size * D, head_off = (size_t)kvh * p.page_size * D;
+  auto kbuf = [&](int st) { return smem + (size_t)st * 2 * TT * D; };
+  auto vbuf = [&](int st) { return smem + (size_t)st * 2 * TT * D + TT * D; };
+
+  // Q -> A fragments (unscaled FP16: scaling here would add a second rounding; scores are scaled in FP32 instead).
+  // a0: (row g, k 2t..2t+1), a1: row g+8, a2: k+8, a3: row g+8, k+8. Rows >= G are zero padding.
+  uint32_t qa[KT][4];
+  {
+    const __half* qb = p.q + ((size_t)b * p.Hq + kvh * G) * D;
+    auto ld = [&](int row, int col) -> uint32_t {
+      return row < G ? *reinterpret_cast<const uint32_t*>(qb + (size_t)row * D + col) : 0u;
+    };
+#pragma unroll
+    for (int kk = 0; kk < KT; ++kk) {
+      qa[kk][0] = ld(g, kk * 16 + 2 * t4);     qa[kk][1] = ld(g + 8, kk * 16 + 2 * t4);
+      qa[kk][2] = ld(g, kk * 16 + 8 + 2 * t4); qa[kk][3] = ld(g + 8, kk * 16 + 8 + 2 * t4);
+    }
+  }
+
+  auto load_tile = [&](int it, int st) {
+    const int tb = t0 + it * TT;
+    __half* kd = kbuf(st); __half* vd = vbuf(st);
+#pragma unroll
+    for (int r = 0; r < TT * CPR / 128; ++r) {
+      const int c = tid + r * 128, row = c / CPR, col = c % CPR, t = tb + row;
+      const bool valid = t < t1;
+      size_t off = 0;
+      if (valid) off = (size_t)bt[t / p.page_size] * page_stride + head_off + (size_t)(t % p.page_size) * D + col * 8;
+      const int dst = row * D + swz(row, col) * 8;
+      cp_async16_zfill(kd + dst, p.k_pool + off, valid);
+      cp_async16_zfill(vd + dst, p.v_pool + off, valid);
+    }
+  };
+
+  float o[NT][4];
+#pragma unroll
+  for (int n = 0; n < NT; ++n) o[n][0] = o[n][1] = o[n][2] = o[n][3] = 0.f;
+  float m0 = -INFINITY, m1 = -INFINITY, l0 = 0.f, l1 = 0.f;      // rows g and g+8 (per-thread partial sums)
+
+#pragma unroll
+  for (int s = 0; s < STAGES - 1; ++s) { if (s < ntiles) load_tile(s, s); cp_async_commit(); }
+
+  for (int it = 0; it < ntiles; ++it) {
+    cp_async_wait<STAGES - 2>();
+    __syncthreads();
+    { const int nx = it + STAGES - 1; if (nx < ntiles) load_tile(nx, nx % STAGES); cp_async_commit(); }
+    const int st = it % STAGES;
+    const __half* ks = kbuf(st) + (size_t)warp * 16 * D;            // this warp's 16 token rows
+    const __half* vs = vbuf(st) + (size_t)warp * 16 * D;
+    const int rbase = warp * 16;                                    // row index inside the tile (swizzle key)
+    const int tok0 = t0 + it * TT + rbase;
+    if (tok0 >= t1) continue;                                      // whole warp slice past the end (no barrier below)
+
+    // ---- S = Q K^T : two n8 tiles (tokens 0-7, 8-15) ----
+    float s[2][4] = {};
+#pragma unroll
+    for (int kk = 0; kk < KT; ++kk) {
+      const int q = lane >> 3, row = 8 * (q >> 1) + (lane & 7), chunk = 2 * kk + (q & 1);
+      uint32_t r0, r1, r2, r3;
+      ldmatrix_x4(r0, r1, r2, r3, ks + row * D + swz(rbase + row, chunk) * 8);
+      const uint32_t b0[2] = {r0, r1}, b1[2] = {r2, r3};
+      mma_m16n8k16_f16(s[0], qa[kk], b0);
+      mma_m16n8k16_f16(s[1], qa[kk], b1);
+    }
+    // ---- scale to log2 units, mask, online softmax; c0,c1: row g, tokens n*8+2t+{0,1}; c2,c3: row g+8 ----
+#pragma unroll
+    for (int n = 0; n < 2; ++n)
+#pragma unroll
+      for (int e = 0; e < 4; ++e)
+        s[n][e] = (tok0 + n * 8 + 2 * t4 + (e & 1) >= t1) ? -INFINITY : s[n][e] * p.scale_log2;
+    float mx0 = fmaxf(fmaxf(s[0][0], s[0][1]), fmaxf(s[1][0], s[1][1]));
+    float mx1 = fmaxf(fmaxf(s[0][2], s[0][3]), fmaxf(s[1][2], s[1][3]));
+#pragma unroll
+    for (int o2 = 1; o2 < 4; o2 <<= 1) {
+      mx0 = fmaxf(mx0, __shfl_xor_sync(0xffffffffu, mx0, o2));
+      mx1 = fmaxf(mx1, __shfl_xor_sync(0xffffffffu, mx1, o2));
+    }
+    const float mn0 = fmaxf(m0, mx0), mn1 = fmaxf(m1, mx1);        // finite: tok0 < t1, so >= 1 valid token
+    const float al0 = ex2f(m0 - mn0), al1 = ex2f(m1 - mn1);
+    m0 = mn0; m1 = mn1;
+    float pr[2][4];
+#pragma unroll
+    for (int n = 0; n < 2; ++n) {
+      pr[n][0] = ex2f(s[n][0] - mn0); pr[n][1] = ex2f(s[n][1] - mn0);
+      pr[n][2] = ex2f(s[n][2] - mn1); pr[n][3] = ex2f(s[n][3] - mn1);
+    }
+    l0 = l0 * al0 + pr[0][0] + pr[0][1] + pr[1][0] + pr[1][1];
+    l1 = l1 * al1 + pr[0][2] + pr[0][3] + pr[1][2] + pr[1][3];
+#pragma unroll
+    for (int n = 0; n < NT; ++n) { o[n][0] *= al0; o[n][1] *= al0; o[n][2] *= al1; o[n][3] *= al1; }
+    // ---- O += P V : P as the A operand (k = 16 tokens) ----
+    const uint32_t pa[4] = {pack_h2(pr[0][0], pr[0][1]), pack_h2(pr[0][2], pr[0][3]),
+                            pack_h2(pr[1][0], pr[1][1]), pack_h2(pr[1][2], pr[1][3])};
+#pragma unroll
+    for (int dd = 0; dd < D / 16; ++dd) {
+      const int q = lane >> 3, row = 8 * (q & 1) + (lane & 7), chunk = 2 * dd + (q >> 1);
+      uint32_t r0, r1, r2, r3;
+      ldmatrix_x4_trans(r0, r1, r2, r3, vs + row * D + swz(rbase + row, chunk) * 8);
+      const uint32_t b0[2] = {r0, r1}, b1[2] = {r2, r3};
+      mma_m16n8k16_f16(o[2 * dd], pa, b0);
+      mma_m16n8k16_f16(o[2 * dd + 1], pa, b1);
+    }
+  }
+  cp_async_wait<0>();
+  __syncthreads();
+
+  // ---- merge the 4 warps. Row sums are per-thread partials: finish them over the quad first. ----
+#pragma unroll
+  for (int o2 = 1; o2 < 4; o2 <<= 1) {
+    l0 += __shfl_xor_sync(0xffffffffu, l0, o2);
+    l1 += __shfl_xor_sync(0xffffffffu, l1, o2);
+  }
+  float* red_o = reinterpret_cast<float*>(smem);                    // [4 warps][16 rows][D]
+  if (g < G) {
+#pragma unroll
+    for (int n = 0; n < NT; ++n)
+      *reinterpret_cast<float2*>(red_o + ((size_t)warp * 16 + g) * D + n * 8 + 2 * t4) = make_float2(o[n][0], o[n][1]);
+    if (t4 == 0) { red_ml[warp][g][0] = m0; red_ml[warp][g][1] = l0; }
+  }
+  if (g + 8 < G) {
+#pragma unroll
+    for (int n = 0; n < NT; ++n)
+      *reinterpret_cast<float2*>(red_o + ((size_t)warp * 16 + g + 8) * D + n * 8 + 2 * t4) = make_float2(o[n][2], o[n][3]);
+    if (t4 == 0) { red_ml[warp][g + 8][0] = m1; red_ml[warp][g + 8][1] = l1; }
+  }
+  __syncthreads();
+  for (int idx = tid; idx < G * D; idx += 128) {
+    const int j = idx / D, d = idx % D, hq = kvh * G + j;
+    float M = -INFINITY;
+#pragma unroll
+    for (int w = 0; w < 4; ++w) M = fmaxf(M, red_ml[w][j][0]);
+    float L = 0.f, A = 0.f;
+#pragma unroll
+    for (int w = 0; w < 4; ++w) {
+      const float mw = red_ml[w][j][0];
+      const float sf = (mw == -INFINITY) ? 0.f : ex2f(mw - M);
+      L += red_ml[w][j][1] * sf;
+      A += red_o[((size_t)w * 16 + j) * D + d] * sf;
+    }
+    const size_t row = (size_t)b * p.Hq + hq;
+    if (p.num_splits == 1) {
+      p.o[row * D + d] = __float2half(L > 0.f ? A / L : 0.f);
+    } else {
+      const size_t pr2 = row * p.num_splits + split;
+      p.part_acc[pr2 * D + d] = A;
+      if (d == 0) { p.part_ml[pr2 * 2] = M; p.part_ml[pr2 * 2 + 1] = L; }
+    }
+  }
+}
+
+constexpr int kDecodeStages = 4;
+// Always opt in: at D = 64 the dynamic buffer is exactly 48 KB, and with the static red_ml array the total exceeds the
+// default 48 KB limit (opt_in_smem() only opts in strictly above 48 KB of *dynamic* memory).
+template <int D, int G>
+inline bool tc_smem_opt_in() {
+  CUDA_CHECK(cudaFuncSetAttribute(paged_decode_tc_kernel<D, G>, cudaFuncAttributeMaxDynamicSharedMemorySize,
+                                  (int)DecodeTcTile<D>::kSmem));
+  return true;
+}
+inline int decode_tile_tokens(int D, bool tc) {
+  return tc ? DecodeTcTile<128>::TT : (D == 64 ? DecodeTile<64>::TT : DecodeTile<128>::TT);
+}
+
+template <int D, int G>
+inline int decode_ctas_per_sm(bool tc) {
   int n = 0;
-  CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&n, paged_decode_kernel<D, G, kDecodeStages>, 128, 0));
+  if (tc) {
+    tc_smem_opt_in<D, G>();
+    CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&n, paged_decode_tc_kernel<D, G>, 128, DecodeTcTile<D>::kSmem));
+  } else {
+    CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&n, paged_decode_kernel<D, G, kDecodeStages>, 128, 0));
+  }
   return n;
 }
 
-// Split heuristic (v2): the largest split count whose B*Hkv*splits CTAs still fit in ONE wave of resident CTAs
-// (SMs x CTAs/SM). Rounding up instead (e.g. 80 CTAs for 78 slots) leaves a tiny second wave that costs a whole
-// CTA's runtime; measured in docs/memory_bound.md. A split never gets fewer than kMinSplitTokens tokens, so the
-// partial-output write + combine stay negligible next to the K/V stream.
+// Split heuristic (v2/v3): wave quantisation. With n = B*Hkv*splits equal CTAs and `wave` = SMs x CTAs/SM resident
+// slots, the machine is busy for ceil(n/wave) waves, of which n/(ceil(n/wave)*wave) is useful ("wave efficiency").
+// Measured on this GPU (docs/memory_bound.md): 32 CTAs on 26 slots = one full wave + a 6-CTA tail -> 201 GB/s, while
+// 48-128 CTAs reach 248-256 GB/s. We pick the smallest split count whose efficiency is >= 0.85 x the best one (fewer
+// splits = less partial-output traffic); the same idea as FlashAttention-2's num_splits heuristic. A split never gets
+// fewer than kMinSplitTokens tokens, so the partial write + combine stay negligible next to the K/V stream.
 constexpr int kMinSplitTokens = 256;
 inline int decode_auto_splits(int B, int Hkv, int max_len, int num_sms, int ctas_per_sm) {
   const int base = B * Hkv, wave = num_sms * ctas_per_sm;
-  int s = std::max(1, wave / base);
-  s = std::min(s, std::max(1, cdiv(max_len, kMinSplitTokens)));
-  return std::max(1, s);
+  const int smax = std::max(1, std::min(128, cdiv(max_len, kMinSplitTokens)));
+  auto eff = [&](int s) { const double n = (double)base * s; return n / (std::ceil(n / wave) * wave); };
+  double best = 0; for (int s = 1; s <= smax; ++s) best = std::max(best, eff(s));
+  for (int s = 1; s <= smax; ++s) if (eff(s) >= 0.85 * best) return s;
+  return 1;
 }
 // Fill num_splits / tokens_per_split for a requested split count (rounded so every split is a whole number of tiles).
-inline void decode_set_splits(DecodeParams& p, int D, int max_len, int splits) {
-  const int TT = decode_tile_tokens(D);
+inline void decode_set_splits(DecodeParams& p, int D, bool tc, int max_len, int splits) {
+  const int TT = decode_tile_tokens(D, tc);
   p.tokens_per_split = cdiv(cdiv(std::max(max_len, 1), splits), TT) * TT;
   p.num_splits = std::max(1, cdiv(std::max(max_len, 1), p.tokens_per_split));
 }
 inline size_t decode_workspace_floats(int B, int Hq, int splits, int D) { return (size_t)B * Hq * splits * (D + 2); }
 
-template <int D, int G>
+template <int D, int G, bool TC>
 inline void launch_paged_decode_t(const DecodeParams& p, cudaStream_t s) {
   dim3 grid(p.Hkv, p.B, p.num_splits);
-  paged_decode_kernel<D, G, kDecodeStages><<<grid, 128, 0, s>>>(p);
+  if constexpr (TC) {
+    constexpr size_t smem = DecodeTcTile<D>::kSmem;
+    static const bool ok = tc_smem_opt_in<D, G>(); (void)ok;
+    paged_decode_tc_kernel<D, G><<<grid, 128, smem, s>>>(p);
+  } else {
+    paged_decode_kernel<D, G, kDecodeStages><<<grid, 128, 0, s>>>(p);
+  }
   if (p.num_splits > 1) decode_combine_kernel<D><<<dim3(p.Hq, p.B), D, 0, s>>>(p);
 }
 
-inline void launch_paged_decode(const DecodeParams& p, int D, cudaStream_t s = 0) {
+// tc = false: CUDA-core kernel (v1 when num_splits == 1, v2 otherwise); tc = true: Tensor Core kernel (v3).
+inline void launch_paged_decode(const DecodeParams& p, int D, bool tc = false, cudaStream_t s = 0) {
   const int G = p.Hq / p.Hkv;
-#define PD_CASE(DD)                                                                  \
-  switch (G) {                                                                       \
-    case 1: launch_paged_decode_t<DD, 1>(p, s); break;                               \
-    case 2: launch_paged_decode_t<DD, 2>(p, s); break;                               \
-    case 4: launch_paged_decode_t<DD, 4>(p, s); break;                               \
-    case 8: launch_paged_decode_t<DD, 8>(p, s); break;                               \
-    default: fprintf(stderr, "paged_decode: G=%d unsupported (1,2,4,8)\n", G); exit(2); \
+#define PD_CASE(DD)                                                                                   \
+  switch (G) {                                                                                        \
+    case 1: tc ? launch_paged_decode_t<DD, 1, true>(p, s) : launch_paged_decode_t<DD, 1, false>(p, s); break; \
+    case 2: tc ? launch_paged_decode_t<DD, 2, true>(p, s) : launch_paged_decode_t<DD, 2, false>(p, s); break; \
+    case 4: tc ? launch_paged_decode_t<DD, 4, true>(p, s) : launch_paged_decode_t<DD, 4, false>(p, s); break; \
+    case 8: tc ? launch_paged_decode_t<DD, 8, true>(p, s) : launch_paged_decode_t<DD, 8, false>(p, s); break; \
+    default: fprintf(stderr, "paged_decode: G=%d unsupported (1,2,4,8)\n", G); exit(2);                  \
   }
   if (D == 64) { PD_CASE(64) } else if (D == 128) { PD_CASE(128) }
   else { fprintf(stderr, "paged_decode: D=%d unsupported (64 or 128)\n", D); exit(2); }
@@ -292,9 +511,9 @@ inline void launch_paged_decode(const DecodeParams& p, int D, cudaStream_t s = 0
   CUDA_CHECK(cudaGetLastError());
 }
 
-inline int decode_ctas_per_sm(int D, int G) {
-#define PD_OCC(DD) switch (G) { case 1: return decode_ctas_per_sm<DD, 1>(); case 2: return decode_ctas_per_sm<DD, 2>(); \
-                                case 4: return decode_ctas_per_sm<DD, 4>(); default: return decode_ctas_per_sm<DD, 8>(); }
+inline int decode_ctas_per_sm(int D, int G, bool tc) {
+#define PD_OCC(DD) switch (G) { case 1: return decode_ctas_per_sm<DD, 1>(tc); case 2: return decode_ctas_per_sm<DD, 2>(tc); \
+                                case 4: return decode_ctas_per_sm<DD, 4>(tc); default: return decode_ctas_per_sm<DD, 8>(tc); }
   if (D == 64) { PD_OCC(64) } else { PD_OCC(128) }
 #undef PD_OCC
 }

@@ -1,7 +1,8 @@
 // decode_main.cu — correctness + benchmark driver for paged-KV decode attention (GQA, flash-decoding).
-//   ./decode --impl v1|v2 --b 8 --hq 32 --hkv 8 --d 128 --ctx 4096 [--page 16] [--ragged] [--splits N] [--check]
+//   ./decode --impl v1|v2|v3 --b 8 --hq 32 --hkv 8 --d 128 --ctx 4096 [--page 16] [--ragged] [--splits N] [--check]
 //            [--reps 20] [--warmup 5] [--no-flush]
-// v1 = one CTA per (batch, kv-head); v2 = split over the sequence + log-sum-exp combine (splits from SM count unless --splits).
+// v1 = one CTA per (batch, kv-head); v2 = split over the sequence + log-sum-exp combine (splits from SM count unless --splits);
+// v3 = v2 with QK^T and PV on Tensor Cores (mma.m16n8k16, the G heads of a group as the M dimension).
 // Prints one "RESULT ..." line. Bandwidth = bytes that must move (K+V of every valid token once, q, o, block table) / time.
 // Timing: the L2 is flushed (untimed memset of 4x the L2 size) before every timed launch, so small caches do not
 // sit in the 32 MB L2 and every config is measured from DRAM; --no-flush shows the L2-resident number instead.
@@ -42,7 +43,8 @@ int main(int argc, char** argv) {
     else if (is("--ragged")) ragged = true; else if (is("--check")) check = true; else if (is("--no-flush")) flush = false;
     else { fprintf(stderr, "unknown arg %s\n", argv[i]); return 2; }
   }
-  if (impl != "v1" && impl != "v2") { fprintf(stderr, "--impl must be v1 or v2\n"); return 2; }
+  if (impl != "v1" && impl != "v2" && impl != "v3") { fprintf(stderr, "--impl must be v1, v2 or v3\n"); return 2; }
+  const bool tc = impl == "v3";
   if (Hq % Hkv || (D != 64 && D != 128) || page < 1 || ctx < 1 || B < 1) { fprintf(stderr, "bad shape\n"); return 2; }
   const int G = Hq / Hkv;
 
@@ -84,15 +86,15 @@ int main(int argc, char** argv) {
   p.q = dq; p.o = dout; p.k_pool = dk; p.v_pool = dv; p.block_table = dtable; p.seq_lens = dlens;
   p.B = B; p.Hq = Hq; p.Hkv = Hkv; p.page_size = page; p.max_pages = max_pages;
   p.scale_log2 = 1.4426950408889634f / std::sqrt((float)D);
-  const int ctas_per_sm = decode_ctas_per_sm(D, G);
+  const int ctas_per_sm = decode_ctas_per_sm(D, G, tc);
   const int splits = impl == "v1" ? 1 : (splits_req > 0 ? splits_req : decode_auto_splits(B, Hkv, max_len, prop.multiProcessorCount, ctas_per_sm));
-  decode_set_splits(p, D, max_len, splits);
+  decode_set_splits(p, D, tc, max_len, splits);
   float* ws = nullptr;
   if (p.num_splits > 1) {
     CUDA_CHECK(cudaMalloc(&ws, decode_workspace_floats(B, Hq, p.num_splits, D) * 4));
     p.part_acc = ws; p.part_ml = ws + (size_t)B * Hq * p.num_splits * D;
   }
-  auto run = [&]() { launch_paged_decode(p, D); };
+  auto run = [&]() { launch_paged_decode(p, D, tc); };
 
   // ---- correctness: FP64 CPU reference reading the pages back through the same block table ----
   const char* status = "NOCHECK"; double cpu_err = -1; const double kTol = 1e-3;   // FP16 output rounding = 4.9e-4
