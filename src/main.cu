@@ -18,6 +18,7 @@
 #include "kernels/08_async_pipeline.cuh"
 #include "kernels/08_async_pipeline.cuh"
 #include "kernels/08_async_pipeline.cuh"
+#include "kernels/09_wmma.cuh"
 //@@KERNEL_INCLUDES@@
 
 // Everything a launcher needs. A/B point to float (Part 1) or __half (Part 2) data.
@@ -63,6 +64,8 @@ static std::vector<KernelInfo> registry() {
     launch_k08<2>((const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
   r.push_back({84, "async_4stage", false, 128, 128, 16, [](const GemmArgs& a) {
     launch_k08<4>((const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({9, "wmma", true, 128, 128, 32, [](const GemmArgs& a) {
+    launch_k09((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
 //@@KERNEL_ENTRIES@@
   return r;
 }
@@ -131,7 +134,7 @@ int main(int argc, char** argv) {
   auto run = [&]() { ki->run(args); };
 
   // ---------------- correctness (against the cuBLAS result of the same precision) -------
-  const char* status = "NOCHECK"; double rel = -1, tol = 0;
+  const char* status = "NOCHECK"; double rel = -1, tol = 0, cpu_rel = -1;
   if (check) {
     float* dRef; CUDA_CHECK(cudaMalloc(&dRef, nC * 4));
     CUDA_CHECK(cudaMemcpy(dRef, dC0, nC * 4, cudaMemcpyDeviceToDevice));
@@ -146,8 +149,28 @@ int main(int argc, char** argv) {
     CUDA_CHECK(cudaMemcpy(ref.data(), dRef, nC * 4, cudaMemcpyDeviceToHost));
     auto cr = compare(got, ref);
     rel = cr.rel_err;
+    // Independent sanity check of BOTH the kernel and the cuBLAS reference: recompute 512
+    // randomly chosen C entries on the CPU in double precision (FP16 kernels use the
+    // FP16-rounded inputs). Reported as cpu_rel_err (max error / max |ref| over the samples).
+    {
+      uint32_t st = 99u; double e = 0, m = 0;
+      for (int s = 0; s < 512; ++s) {
+        st ^= st << 13; st ^= st >> 17; st ^= st << 5; int i = st % M;
+        st ^= st << 13; st ^= st >> 17; st ^= st << 5; int j = st % N;
+        double acc = 0;
+        for (int k = 0; k < K; ++k) {
+          double a = hA[(size_t)i * K + k], b = hB[(size_t)k * N + j];
+          if (ki->fp16) { a = __half2float(__float2half((float)a)); b = __half2float(__float2half((float)b)); }
+          acc += a * b;
+        }
+        double expect = alpha * acc + beta * hC[(size_t)i * N + j];
+        e = std::max(e, std::fabs(got[(size_t)i * N + j] - expect));
+        m = std::max(m, std::fabs(expect));
+      }
+      cpu_rel = e / m;
+    }
     tol = ki->fp16 ? kFp16TolC * std::sqrt((double)K) * std::ldexp(1.0, -24) : kFp32Tol;
-    status = (rel <= tol) ? "PASS" : "FAIL";
+    status = (rel <= tol && cpu_rel <= tol) ? "PASS" : "FAIL";
     cudaFree(dRef);
   }
 
@@ -165,7 +188,7 @@ int main(int argc, char** argv) {
   }
   double med = median(ms), mn = *std::min_element(ms.begin(), ms.end());
   double tflops = 2.0 * M * N * K / (med * 1e-3) / 1e12;
-  printf("RESULT kernel=%d name=%s M=%d N=%d K=%d status=%s rel_err=%.3e tol=%.3e median_ms=%.4f min_ms=%.4f tflops=%.3f reps=%d warmup=%d flush=%d\n",
-         ki->id, ki->name, M, N, K, status, rel, tol, med, mn, tflops, reps, warmup, (int)flush);
+  printf("RESULT kernel=%d name=%s M=%d N=%d K=%d status=%s rel_err=%.3e cpu_rel_err=%.3e tol=%.3e median_ms=%.4f min_ms=%.4f tflops=%.3f reps=%d warmup=%d flush=%d\n",
+         ki->id, ki->name, M, N, K, status, rel, cpu_rel, tol, med, mn, tflops, reps, warmup, (int)flush);
   return strcmp(status, "FAIL") ? 0 : 1;
 }
