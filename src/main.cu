@@ -7,6 +7,9 @@
 
 #include "baselines.cuh"
 #include "common.cuh"
+#ifdef WITH_CUTLASS
+#include "cutlass_gemm.cuh"
+#endif
 // ---- kernels are registered below; each step of the project adds one include + one entry ----
 #include "kernels/01_naive.cuh"
 #include "kernels/02_coalesced.cuh"
@@ -73,6 +76,10 @@ static std::vector<KernelInfo> registry() {
     launch_k10<128, 128, 32, 64, 32, 2>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
   r.push_back({1003, "mma_ptx_3stage", true, 128, 128, 32, [](const GemmArgs& a) {
     launch_k10<128, 128, 32, 64, 32, 3>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+#ifdef WITH_CUTLASS
+  r.push_back({101, "cutlass_f16", true, 0, 0, 0, [](const GemmArgs& a) {
+    cutlass_gemm_f16((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+#endif
 //@@KERNEL_ENTRIES@@
   return r;
 }
