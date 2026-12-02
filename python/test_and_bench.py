@@ -8,6 +8,7 @@ import torch, torch.nn.functional as F
 from torch.nn.attention import sdpa_kernel, SDPBackend
 from build_ext import load
 
+ap = argparse.ArgumentParser(); ap.add_argument("--out", default="results/torch_bench.csv"); args = ap.parse_args()
 ops = load()
 dev = "cuda"; torch.manual_seed(0)
 rows = []
@@ -37,6 +38,13 @@ for (B, H, S, D, causal) in [(2, 8, 512, 64, True), (2, 8, 777, 64, False), (1, 
     eo = relerr(ops.flash_attn(q, k, v, causal), ref); et = relerr(F.scaled_dot_product_attention(q, k, v, is_causal=causal), ref)
     print(f"attn B{B} H{H} S{S} D{D} causal={causal}: ours {eo:.2e}   torch SDPA fp16 {et:.2e}")
     assert eo < 2e-3
+# invalid inputs must be rejected on the host, not read out of bounds on the device
+x = torch.randn(64, 64, device=dev, dtype=torch.half); w = torch.randn(64, 64, device=dev, dtype=torch.half)
+for bad in (lambda: ops.gemm_fused(x, w, torch.zeros(32, device=dev, dtype=torch.half)),            # bias too short
+            lambda: ops.gemm_fused(x, w, torch.zeros(64, device=dev)),                                # fp32 bias
+            lambda: ops.gemm_fused(x, w, torch.zeros(64, device=dev, dtype=torch.half), False, x.float())):  # fp32 residual
+    try: bad(); raise AssertionError("invalid input accepted")
+    except RuntimeError: pass
 print("all correctness checks passed\n")
 
 # ---------------- attention vs every SDPA backend ----------------
@@ -96,7 +104,6 @@ for (name, H, D, B, S) in [("gpt2-medium-like", 16, 64, 4, 2048), ("gpt2-medium-
     for n, t in (("torch_eager", te), ("ours", to)):
         rows.append(dict(kind="layer", config=f"{name} B{B} S{S}", impl=n, ms=round(t, 3), tflops=round(flops / t / 1e9, 2)))
 
-ap = argparse.ArgumentParser(); ap.add_argument("--out", default="results/torch_bench.csv"); a = ap.parse_args()
-with open(a.out, "w", newline="") as f:
+with open(args.out, "w", newline="") as f:
     w = csv.DictWriter(f, fieldnames=["kind", "config", "impl", "ms", "tflops"]); w.writeheader(); w.writerows(rows)
-print("wrote", a.out, "| torch", torch.__version__, "| cuda", torch.version.cuda, "|", torch.cuda.get_device_name())
+print("wrote", args.out, "| torch", torch.__version__, "| cuda", torch.version.cuda, "|", torch.cuda.get_device_name())
