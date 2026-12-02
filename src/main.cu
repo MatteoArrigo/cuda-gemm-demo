@@ -27,7 +27,7 @@
 
 // Everything a launcher needs. A/B point to float (Part 1) or __half (Part 2) data.
 struct GemmArgs {
-  const void* A; const void* B; float* C;
+  const void* A; const void* B; float* C; const float* bias;
   int M, N, K; float alpha, beta;
   cudaStream_t stream;
 };
@@ -38,6 +38,7 @@ struct KernelInfo {
   bool fp16;                       // true: A,B are __half, C is float (Part 2)
   int tm, tn, tk;                  // sizes must be multiples of these (0 = no constraint)
   std::function<void(const GemmArgs&)> run;
+  bool bias_relu = false;          // epilogue is relu(alpha*AB + beta*C + bias[col]); reference must match
 };
 
 static cublasHandle_t g_cublas;
@@ -71,7 +72,7 @@ static std::vector<KernelInfo> registry() {
   r.push_back({9, "wmma", true, 128, 128, 32, [](const GemmArgs& a) {
     launch_k09((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
   // id 10 = tuned default (winner of the sweep in results/tuning_mma_ptx.csv); 1002-1004 = stage ablation at 128x128x32/w64x32
-  r.push_back({10, "mma_ptx", true, 256, 128, 32, [](const GemmArgs& a) {
+  r.push_back({10, "mma_ptx", true, 1, 8, 8, [](const GemmArgs& a) {      // any M; N, K multiples of 8 (EDGE path handles ragged tiles)
     launch_k10<256, 128, 32, 64, 64, 3>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
   r.push_back({1004, "mma_ptx_4stage", true, 128, 128, 32, [](const GemmArgs& a) {
     launch_k10<128, 128, 32, 64, 32, 4>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
@@ -107,6 +108,15 @@ static std::vector<KernelInfo> registry() {
     launch_k08<3, 4>((const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
   r.push_back({1084, "async_4stage_pad4", false, 128, 128, 16, [](const GemmArgs& a) {
     launch_k08<4, 4>((const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  // ---- stretch features of kernel 10: grouped (L2-friendly) block order, fused vs unfused bias+ReLU epilogue ----
+  r.push_back({1031, "mma_ptx_group4", true, 1, 8, 8, [](const GemmArgs& a) {
+    launch_k10<256, 128, 32, 64, 64, 3, 4>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({1032, "mma_ptx_group8", true, 1, 8, 8, [](const GemmArgs& a) {
+    launch_k10<256, 128, 32, 64, 64, 3, 8>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({11, "mma_ptx_fused_bias_relu", true, 1, 8, 8, [](const GemmArgs& a) {
+    launch_k10<256, 128, 32, 64, 64, 3, 0, 1>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream, a.bias); }, true});
+  r.push_back({12, "mma_ptx_unfused_bias_relu", true, 1, 8, 8, [](const GemmArgs& a) {
+    launch_k10_unfused_bias_relu((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream, a.bias); }, true});
 //@@KERNEL_ENTRIES@@
   return r;
 }
@@ -152,8 +162,9 @@ int main(int argc, char** argv) {
   const size_t nA = (size_t)M * K, nB = (size_t)K * N, nC = (size_t)M * N;
 
   // Host data (fixed seed). A, B, and the initial C are all in [-1, 1].
-  std::vector<float> hA(nA), hB(nB), hC(nC);
-  fill_random(hA, seed); fill_random(hB, seed + 1); fill_random(hC, seed + 2);
+  std::vector<float> hA(nA), hB(nB), hC(nC), hBias(N);
+  fill_random(hA, seed); fill_random(hB, seed + 1); fill_random(hC, seed + 2); fill_random(hBias, seed + 3);
+  float* dBias; CUDA_CHECK(cudaMalloc(&dBias, N * 4)); CUDA_CHECK(cudaMemcpy(dBias, hBias.data(), N * 4, cudaMemcpyHostToDevice));
 
   float *dA32, *dB32, *dC, *dC0;
   CUDA_CHECK(cudaMalloc(&dA32, nA * 4)); CUDA_CHECK(cudaMalloc(&dB32, nB * 4));
@@ -171,7 +182,7 @@ int main(int argc, char** argv) {
     CUDA_CHECK(cudaGetLastError());
   }
   GemmArgs args{ki->fp16 ? (const void*)dA16 : (const void*)dA32, ki->fp16 ? (const void*)dB16 : (const void*)dB32,
-                 dC, M, N, K, alpha, beta, 0};
+                 dC, dBias, M, N, K, alpha, beta, 0};
   auto run = [&]() { ki->run(args); };
 
   // ---------------- correctness (against the cuBLAS result of the same precision) -------
@@ -181,6 +192,10 @@ int main(int argc, char** argv) {
     CUDA_CHECK(cudaMemcpy(dRef, dC0, nC * 4, cudaMemcpyDeviceToDevice));
     if (ki->fp16) cublas_gemmex_f16_rowmajor(g_cublas, dA16, dB16, dRef, M, N, K, alpha, beta);
     else          cublas_sgemm_rowmajor(g_cublas, dA32, dB32, dRef, M, N, K, alpha, beta);
+    if (ki->bias_relu) {                       // reference of the fused epilogue: cuBLAS GEMM, then bias + ReLU
+      bias_relu_kernel<<<(unsigned)(((size_t)M * N / 4 + 255) / 256), 256>>>(dRef, dBias, M, N);
+      CUDA_CHECK(cudaGetLastError());
+    }
     CUDA_CHECK(cudaMemcpy(dC, dC0, nC * 4, cudaMemcpyDeviceToDevice));
     CUDA_CHECK(cudaDeviceSynchronize());
     run();
@@ -205,6 +220,7 @@ int main(int argc, char** argv) {
           acc += a * b;
         }
         double expect = alpha * acc + beta * hC[(size_t)i * N + j];
+        if (ki->bias_relu) expect = std::max(0.0, expect + hBias[j]);
         e = std::max(e, std::fabs(got[(size_t)i * N + j] - expect));
         m = std::max(m, std::fabs(expect));
       }

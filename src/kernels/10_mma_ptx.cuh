@@ -30,9 +30,18 @@
 #include "common.cuh"
 #include "ptx.cuh"
 
-template <int BM, int BN, int BK, int WM, int WN, int STAGES>
+// Template extras (all default to the original behaviour):
+//   EDGE  : handle M not a multiple of BM, N of BN, K of BK. Out-of-range 16 B chunks are zero-filled
+//           (cp.async src-size 0) so they add 0 to the accumulators; epilogue stores are guarded.
+//           Requires N % 8 == 0 and K % 8 == 0 (16-byte aligned rows for cp.async / vector stores);
+//           M can be anything. This is the same alignment rule cuBLAS imposes for tensor-op paths.
+//   GROUP : 0 = row-major block order. >0 = "grouped" order: a 1-D grid is decoded so that consecutive
+//           block ids walk GROUP tile-rows down a tile-column before moving right. Concurrently running
+//           blocks then share a small set of A row-panels and B column-panels -> better L2 reuse.
+//   EPI   : 0 = C = alpha*AB + beta*C ;  1 = C = relu(alpha*AB + beta*C + bias[col])  (fused epilogue).
+template <int BM, int BN, int BK, int WM, int WN, int STAGES, bool EDGE = false, int GROUP = 0, int EPI = 0>
 __global__ void __launch_bounds__((BM / WM) * (BN / WN) * 32)
-k10_mma(const __half* __restrict__ A, const __half* __restrict__ B, float* __restrict__ C,
+k10_mma(const __half* __restrict__ A, const __half* __restrict__ B, float* __restrict__ C, const float* __restrict__ bias,
         int M, int N, int K, float alpha, float beta) {
   constexpr int WARPS_N = BN / WN, NT = (BM / WM) * WARPS_N * 32;
   constexpr int MI = WM / 16, NI = WN / 8;
@@ -48,8 +57,17 @@ k10_mma(const __half* __restrict__ A, const __half* __restrict__ B, float* __res
 
   const int tid = threadIdx.x, w = tid / 32, l = tid % 32;
   const int warp_m = w / WARPS_N, warp_n = w % WARPS_N;
-  const __half* Ablk = A + (size_t)blockIdx.y * BM * K;
-  const __half* Bblk = B + (size_t)blockIdx.x * BN;
+  // Which C tile does this block own?
+  int bm_idx = blockIdx.y, bn_idx = blockIdx.x;
+  if constexpr (GROUP > 0) {
+    const int gm = cdiv(M, BM), gn = cdiv(N, BN);
+    const int width = GROUP * gn, grp = blockIdx.x / width, first = grp * GROUP;
+    const int gsz = min(gm - first, GROUP), r = blockIdx.x % width;
+    bm_idx = first + r % gsz;                  // walk down GROUP tile-rows ...
+    bn_idx = r / gsz;                          // ... then step to the next tile-column
+  }
+  const __half* Ablk = A + (size_t)bm_idx * BM * K;
+  const __half* Bblk = B + (size_t)bn_idx * BN;
 
   auto swzA = [](int r, int c) { return (c ^ ((r / RPL) % CA)) * 8; };   // -> half offset in row
   auto swzB = [](int r, int c) { return (c ^ (r & 7)) * 8; };
@@ -58,16 +76,26 @@ k10_mma(const __half* __restrict__ A, const __half* __restrict__ B, float* __res
 #pragma unroll
     for (int i = 0; i < A_CP; ++i) {
       int idx = tid + i * NT, r = idx / CA, c = idx % CA;
-      cp_async16(&As[slot * A_STAGE + r * BK + swzA(r, c)], &Ablk[(size_t)r * K + kt * BK + c * 8]);
+      if constexpr (EDGE) {
+        const bool ok = (bm_idx * BM + r < M) && (kt * BK + c * 8 < K);
+        cp_async16_zfill(&As[slot * A_STAGE + r * BK + swzA(r, c)], ok ? &Ablk[(size_t)r * K + kt * BK + c * 8] : A, ok);
+      } else {
+        cp_async16(&As[slot * A_STAGE + r * BK + swzA(r, c)], &Ablk[(size_t)r * K + kt * BK + c * 8]);
+      }
     }
 #pragma unroll
     for (int i = 0; i < B_CP; ++i) {
       int idx = tid + i * NT, r = idx / CB, c = idx % CB;
-      cp_async16(&Bs[slot * B_STAGE + r * BN + swzB(r, c)], &Bblk[(size_t)(kt * BK + r) * N + c * 8]);
+      if constexpr (EDGE) {
+        const bool ok = (kt * BK + r < K) && (bn_idx * BN + c * 8 < N);
+        cp_async16_zfill(&Bs[slot * B_STAGE + r * BN + swzB(r, c)], ok ? &Bblk[(size_t)(kt * BK + r) * N + c * 8] : B, ok);
+      } else {
+        cp_async16(&Bs[slot * B_STAGE + r * BN + swzB(r, c)], &Bblk[(size_t)(kt * BK + r) * N + c * 8]);
+      }
     }
   };
 
-  const int numK = K / BK;
+  const int numK = cdiv(K, BK);
 #pragma unroll
   for (int s = 0; s < STAGES - 1; ++s) {
     if (s < numK) load_tile(s, s);
@@ -114,22 +142,51 @@ k10_mma(const __half* __restrict__ A, const __half* __restrict__ B, float* __res
     for (int ni = 0; ni < NI; ++ni)
 #pragma unroll
       for (int h = 0; h < 2; ++h) {
-        const int r = blockIdx.y * BM + warp_m * WM + mi * 16 + (l >> 2) + 8 * h;
-        const int c = blockIdx.x * BN + warp_n * WN + ni * 8 + (l & 3) * 2;
+        const int r = bm_idx * BM + warp_m * WM + mi * 16 + (l >> 2) + 8 * h;
+        const int c = bn_idx * BN + warp_n * WN + ni * 8 + (l & 3) * 2;
+        if (EDGE && (r >= M || c >= N)) continue;
         float2* cp = reinterpret_cast<float2*>(&C[(size_t)r * N + c]);
         float2 o = (beta != 0.f) ? *cp : make_float2(0.f, 0.f);
         o.x = alpha * acc[mi][ni][2 * h + 0] + beta * o.x;
         o.y = alpha * acc[mi][ni][2 * h + 1] + beta * o.y;
+        if constexpr (EPI == 1) {                       // fused bias + ReLU: no extra pass over C
+          o.x = fmaxf(o.x + bias[c], 0.f);
+          o.y = fmaxf(o.y + bias[c + 1], 0.f);
+        }
         *cp = o;
       }
 }
 
-template <int BM = 256, int BN = 128, int BK = 32, int WM = 64, int WN = 64, int STAGES = 3>   // defaults = tuned winner
+// Separate bias+ReLU pass, used only as the UNFUSED comparison: reads and writes all of C again.
+__global__ void bias_relu_kernel(float* C, const float* __restrict__ bias, int M, int N) {
+  size_t i = (blockIdx.x * (size_t)blockDim.x + threadIdx.x) * 4;       // N % 4 == 0
+  if (i >= (size_t)M * N) return;
+  float4 v = *reinterpret_cast<float4*>(&C[i]);
+  const int c = (int)(i % N);
+  v.x = fmaxf(v.x + bias[c], 0.f); v.y = fmaxf(v.y + bias[c + 1], 0.f);
+  v.z = fmaxf(v.z + bias[c + 2], 0.f); v.w = fmaxf(v.w + bias[c + 3], 0.f);
+  *reinterpret_cast<float4*>(&C[i]) = v;
+}
+
+template <int BM = 256, int BN = 128, int BK = 32, int WM = 64, int WN = 64, int STAGES = 3,   // defaults = tuned winner
+          int GROUP = 0, int EPI = 0>
 inline void launch_k10(const __half* A, const __half* B, float* C, int M, int N, int K,
-                       float alpha, float beta, cudaStream_t s) {
+                       float alpha, float beta, cudaStream_t s, const float* bias = nullptr) {
   constexpr size_t smem = (size_t)STAGES * (BM * BK + BK * BN) * sizeof(__half);
-  auto kern = k10_mma<BM, BN, BK, WM, WN, STAGES>;
-  if (smem > 48 * 1024) CUDA_CHECK(cudaFuncSetAttribute(kern, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem));
-  dim3 grid(cdiv(N, BN), cdiv(M, BM));
-  kern<<<grid, (BM / WM) * (BN / WN) * 32, smem, s>>>(A, B, C, M, N, K, alpha, beta);
+  const bool aligned = (M % BM == 0) && (N % BN == 0) && (K % BK == 0);   // fast path: no predication
+  auto go = [&](auto kern) {
+    if (smem > 48 * 1024) CUDA_CHECK(cudaFuncSetAttribute(kern, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem));
+    const int gm = cdiv(M, BM), gn = cdiv(N, BN);
+    dim3 grid = GROUP > 0 ? dim3(gm * gn) : dim3(gn, gm);
+    kern<<<grid, (BM / WM) * (BN / WN) * 32, smem, s>>>(A, B, C, bias, M, N, K, alpha, beta);
+  };
+  if (aligned) go(k10_mma<BM, BN, BK, WM, WN, STAGES, false, GROUP, EPI>);
+  else         go(k10_mma<BM, BN, BK, WM, WN, STAGES, true, GROUP, EPI>);
+}
+
+// Unfused reference for the fusion experiment: GEMM, then a second kernel for bias + ReLU.
+inline void launch_k10_unfused_bias_relu(const __half* A, const __half* B, float* C, int M, int N, int K,
+                                         float alpha, float beta, cudaStream_t s, const float* bias) {
+  launch_k10<>(A, B, C, M, N, K, alpha, beta, s);
+  bias_relu_kernel<<<(unsigned)(((size_t)M * N / 4 + 255) / 256), 256, 0, s>>>(C, bias, M, N);
 }
