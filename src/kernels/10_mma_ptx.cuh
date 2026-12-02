@@ -39,10 +39,14 @@
 //           block ids walk GROUP tile-rows down a tile-column before moving right. Concurrently running
 //           blocks then share a small set of A row-panels and B column-panels -> better L2 reuse.
 //   EPI   : 0 = C = alpha*AB + beta*C ;  1 = C = relu(alpha*AB + beta*C + bias[col])  (fused epilogue).
+//           FP16-output epilogues for chaining GEMMs in a transformer layer (write Ch, ignore C/beta):
+//           2 = Ch = alpha*AB + bias[col] ;  3 = Ch = gelu_tanh(alpha*AB + bias[col]) ;
+//           4 = Ch = alpha*AB + bias[col] + Res[row][col]   (residual connection, Res is FP16 [M][N]).
 template <int BM, int BN, int BK, int WM, int WN, int STAGES, bool EDGE = false, int GROUP = 0, int EPI = 0>
 __global__ void __launch_bounds__((BM / WM) * (BN / WN) * 32)
 k10_mma(const __half* __restrict__ A, const __half* __restrict__ B, float* __restrict__ C, const float* __restrict__ bias,
-        int M, int N, int K, float alpha, float beta) {
+        int M, int N, int K, float alpha, float beta,
+        __half* __restrict__ Ch = nullptr, const __half* __restrict__ biash = nullptr, const __half* __restrict__ Res = nullptr) {
   constexpr int WARPS_N = BN / WN, NT = (BM / WM) * WARPS_N * 32;
   constexpr int MI = WM / 16, NI = WN / 8;
   constexpr int CA = BK / 8, CB = BN / 8;                       // 16-byte chunks per smem row
@@ -145,6 +149,20 @@ k10_mma(const __half* __restrict__ A, const __half* __restrict__ B, float* __res
         const int r = bm_idx * BM + warp_m * WM + mi * 16 + (l >> 2) + 8 * h;
         const int c = bn_idx * BN + warp_n * WN + ni * 8 + (l & 3) * 2;
         if (EDGE && (r >= M || c >= N)) continue;
+        if constexpr (EPI >= 2) {                       // FP16-output epilogues (fused bias / GELU / residual)
+          float x = alpha * acc[mi][ni][2 * h + 0] + __half2float(biash[c]);
+          float y = alpha * acc[mi][ni][2 * h + 1] + __half2float(biash[c + 1]);
+          if constexpr (EPI == 3) {
+            x = 0.5f * x * (1.f + tanhf(0.7978845608f * (x + 0.044715f * x * x * x)));
+            y = 0.5f * y * (1.f + tanhf(0.7978845608f * (y + 0.044715f * y * y * y)));
+          }
+          if constexpr (EPI == 4) {
+            float2 rr = __half22float2(*reinterpret_cast<const __half2*>(&Res[(size_t)r * N + c]));
+            x += rr.x; y += rr.y;
+          }
+          *reinterpret_cast<__half2*>(&Ch[(size_t)r * N + c]) = __floats2half2_rn(x, y);
+          continue;
+        }
         float2* cp = reinterpret_cast<float2*>(&C[(size_t)r * N + c]);
         float2 o = (beta != 0.f) ? *cp : make_float2(0.f, 0.f);
         o.x = alpha * acc[mi][ni][2 * h + 0] + beta * o.x;
@@ -171,14 +189,15 @@ __global__ void bias_relu_kernel(float* C, const float* __restrict__ bias, int M
 template <int BM = 256, int BN = 128, int BK = 32, int WM = 64, int WN = 64, int STAGES = 3,   // defaults = tuned winner
           int GROUP = 0, int EPI = 0>
 inline void launch_k10(const __half* A, const __half* B, float* C, int M, int N, int K,
-                       float alpha, float beta, cudaStream_t s, const float* bias = nullptr) {
+                       float alpha, float beta, cudaStream_t s, const float* bias = nullptr,
+                       __half* Ch = nullptr, const __half* biash = nullptr, const __half* Res = nullptr) {
   constexpr size_t smem = (size_t)STAGES * (BM * BK + BK * BN) * sizeof(__half);
   const bool aligned = (M % BM == 0) && (N % BN == 0) && (K % BK == 0);   // fast path: no predication
   auto go = [&](auto kern) {
     if (smem > 48 * 1024) CUDA_CHECK(cudaFuncSetAttribute(kern, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem));
     const int gm = cdiv(M, BM), gn = cdiv(N, BN);
     dim3 grid = GROUP > 0 ? dim3(gm * gn) : dim3(gn, gm);
-    kern<<<grid, (BM / WM) * (BN / WN) * 32, smem, s>>>(A, B, C, bias, M, N, K, alpha, beta);
+    kern<<<grid, (BM / WM) * (BN / WN) * 32, smem, s>>>(A, B, C, bias, M, N, K, alpha, beta, Ch, biash, Res);
   };
   if (aligned) go(k10_mma<BM, BN, BK, WM, WN, STAGES, false, GROUP, EPI>);
   else         go(k10_mma<BM, BN, BK, WM, WN, STAGES, true, GROUP, EPI>);
@@ -189,4 +208,13 @@ inline void launch_k10_unfused_bias_relu(const __half* A, const __half* B, float
                                          float alpha, float beta, cudaStream_t s, const float* bias) {
   launch_k10<>(A, B, C, M, N, K, alpha, beta, s);
   bias_relu_kernel<<<(unsigned)(((size_t)M * N / 4 + 255) / 256), 256, 0, s>>>(C, bias, M, N);
+}
+
+// FP16-in / FP16-out GEMM with a fused epilogue, for chaining GEMMs (Y = epi(X W + bias [, residual])).
+//   epi: 2 = bias, 3 = bias + GELU, 4 = bias + residual.  X [M,K], W [K,N] row-major, bias [N] FP16.
+inline void gemm_f16_out(const __half* X, const __half* W, __half* Y, int M, int N, int K, int epi,
+                         const __half* bias, const __half* residual, cudaStream_t s) {
+  if (epi == 2)      launch_k10<256, 128, 32, 64, 64, 3, 0, 2>(X, W, nullptr, M, N, K, 1.f, 0.f, s, nullptr, Y, bias, nullptr);
+  else if (epi == 3) launch_k10<256, 128, 32, 64, 64, 3, 0, 3>(X, W, nullptr, M, N, K, 1.f, 0.f, s, nullptr, Y, bias, nullptr);
+  else               launch_k10<256, 128, 32, 64, 64, 3, 0, 4>(X, W, nullptr, M, N, K, 1.f, 0.f, s, nullptr, Y, bias, residual);
 }
