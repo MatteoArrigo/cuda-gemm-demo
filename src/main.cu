@@ -11,6 +11,7 @@
 #include "kernels/01_naive.cuh"
 #include "kernels/02_coalesced.cuh"
 #include "kernels/03_smem_tiling.cuh"
+#include "kernels/04_regblock_1d.cuh"
 //@@KERNEL_INCLUDES@@
 
 // Everything a launcher needs. A/B point to float (Part 1) or __half (Part 2) data.
@@ -42,6 +43,8 @@ static std::vector<KernelInfo> registry() {
     launch_k02((const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
   r.push_back({3, "smem_tiling", false, 32, 32, 32, [](const GemmArgs& a) {
     launch_k03((const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({4, "regblock_1d", false, 64, 64, 8, [](const GemmArgs& a) {
+    launch_k04((const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
 //@@KERNEL_ENTRIES@@
   return r;
 }
