@@ -70,7 +70,10 @@ static std::vector<KernelInfo> registry() {
     launch_k08<4>((const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
   r.push_back({9, "wmma", true, 128, 128, 32, [](const GemmArgs& a) {
     launch_k09((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
-  r.push_back({10, "mma_ptx_4stage", true, 128, 128, 32, [](const GemmArgs& a) {
+  // id 10 = tuned default (winner of the sweep in results/tuning_mma_ptx.csv); 1002-1004 = stage ablation at 128x128x32/w64x32
+  r.push_back({10, "mma_ptx", true, 256, 128, 32, [](const GemmArgs& a) {
+    launch_k10<256, 128, 32, 64, 64, 3>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({1004, "mma_ptx_4stage", true, 128, 128, 32, [](const GemmArgs& a) {
     launch_k10<128, 128, 32, 64, 32, 4>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
   r.push_back({1002, "mma_ptx_2stage", true, 128, 128, 32, [](const GemmArgs& a) {
     launch_k10<128, 128, 32, 64, 32, 2>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
@@ -80,6 +83,23 @@ static std::vector<KernelInfo> registry() {
   r.push_back({101, "cutlass_f16", true, 0, 0, 0, [](const GemmArgs& a) {
     cutlass_gemm_f16((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
 #endif
+  // ---- autotuning variants of kernel 10 (tile / warp / stage sweep, see README) ----
+  r.push_back({1101, "mma_128x128x32_w64x64_s3", true, 128, 128, 32, [](const GemmArgs& a) {
+    launch_k10<128, 128, 32, 64, 64, 3>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({1102, "mma_128x256x32_w64x64_s3", true, 128, 256, 32, [](const GemmArgs& a) {
+    launch_k10<128, 256, 32, 64, 64, 3>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({1103, "mma_256x128x32_w64x64_s3", true, 256, 128, 32, [](const GemmArgs& a) {
+    launch_k10<256, 128, 32, 64, 64, 3>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({1104, "mma_128x128x64_w64x32_s3", true, 128, 128, 64, [](const GemmArgs& a) {
+    launch_k10<128, 128, 64, 64, 32, 3>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({1105, "mma_128x128x32_w32x64_s4", true, 128, 128, 32, [](const GemmArgs& a) {
+    launch_k10<128, 128, 32, 32, 64, 4>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({1106, "mma_64x128x32_w32x32_s4", true, 64, 128, 32, [](const GemmArgs& a) {
+    launch_k10<64, 128, 32, 32, 32, 4>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({1107, "mma_128x64x32_w32x32_s4", true, 128, 64, 32, [](const GemmArgs& a) {
+    launch_k10<128, 64, 32, 32, 32, 4>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({1108, "mma_128x128x32_w64x32_s5", true, 128, 128, 32, [](const GemmArgs& a) {
+    launch_k10<128, 128, 32, 64, 32, 5>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
 //@@KERNEL_ENTRIES@@
   return r;
 }

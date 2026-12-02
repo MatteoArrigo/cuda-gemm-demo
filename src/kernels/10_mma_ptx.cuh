@@ -124,7 +124,7 @@ k10_mma(const __half* __restrict__ A, const __half* __restrict__ B, float* __res
       }
 }
 
-template <int BM = 128, int BN = 128, int BK = 32, int WM = 64, int WN = 32, int STAGES = 4>
+template <int BM = 256, int BN = 128, int BK = 32, int WM = 64, int WN = 64, int STAGES = 3>   // defaults = tuned winner
 inline void launch_k10(const __half* A, const __half* B, float* C, int M, int N, int K,
                        float alpha, float beta, cudaStream_t s) {
   constexpr size_t smem = (size_t)STAGES * (BM * BK + BK * BN) * sizeof(__half);
