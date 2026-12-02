@@ -4,3 +4,4 @@ build*/
 *.sqlite
 __pycache__/
 .venv/
+theory/
