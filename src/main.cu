@@ -153,8 +153,8 @@ int main(int argc, char** argv) {
   for (auto& k : reg) if (k.id == kid) ki = &k;
   if (!ki) { fprintf(stderr, "unknown kernel %d (use --list)\n", kid); return 2; }
   if ((ki->tm && M % ki->tm) || (ki->tn && N % ki->tn) || (ki->tk && K % ki->tk)) {
-    printf("RESULT kernel=%d name=%s M=%d N=%d K=%d status=SKIP_TILE (needs M%%%d N%%%d K%%%d)\n",
-           ki->id, ki->name, M, N, K, ki->tm, ki->tn, ki->tk);
+    printf("RESULT kernel=%d name=%s dtype=%s M=%d N=%d K=%d status=SKIP_TILE (needs M%%%d N%%%d K%%%d)\n",
+           ki->id, ki->name, ki->fp16 ? "fp16" : "fp32", M, N, K, ki->tm, ki->tn, ki->tk);
     return 0;
   }
 
@@ -245,7 +245,7 @@ int main(int argc, char** argv) {
   }
   double med = median(ms), mn = *std::min_element(ms.begin(), ms.end());
   double tflops = 2.0 * M * N * K / (med * 1e-3) / 1e12;
-  printf("RESULT kernel=%d name=%s M=%d N=%d K=%d status=%s rel_err=%.3e cpu_rel_err=%.3e tol=%.3e median_ms=%.4f min_ms=%.4f tflops=%.3f reps=%d warmup=%d flush=%d\n",
-         ki->id, ki->name, M, N, K, status, rel, cpu_rel, tol, med, mn, tflops, reps, warmup, (int)flush);
+  printf("RESULT kernel=%d name=%s dtype=%s M=%d N=%d K=%d status=%s rel_err=%.3e cpu_rel_err=%.3e tol=%.3e median_ms=%.4f min_ms=%.4f tflops=%.3f reps=%d warmup=%d flush=%d\n",
+         ki->id, ki->name, ki->fp16 ? "fp16" : "fp32", M, N, K, status, rel, cpu_rel, tol, med, mn, tflops, reps, warmup, (int)flush);
   return strcmp(status, "FAIL") ? 0 : 1;
 }

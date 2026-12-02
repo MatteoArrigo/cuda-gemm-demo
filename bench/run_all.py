@@ -6,18 +6,17 @@ Methodology (also documented in the README):
     laptop GPU's clocks hit every kernel equally); each round runs gemm with warmup+reps
     cudaEvent timings and reports the median of `reps`.  The CSV reports the median over rounds
     of those medians (median_ms) plus the best single launch ever seen (min_ms).
-  * round 0 runs with --check (beta=0.5): a kernel whose check FAILS gets no numbers.
+  * a separate untimed pass runs --check (beta=0.5) first: a kernel whose check FAILS gets no numbers.
+    The timed rounds use beta=0 (no read of C), the usual GEMM benchmark setting.
   * very slow points (est. > budget) are run once with fewer reps; that is recorded in the CSV
     (rounds/reps/warmup columns) rather than hidden.
   * SM clock / power / temperature are sampled from nvidia-smi in a background thread while
     the benchmark runs; the median is stored per row.
 """
-import argparse, csv, datetime, os, re, statistics, subprocess, sys, threading, time
+import argparse, csv, datetime, os, re, statistics, subprocess, sys, threading
 
 FP32_KERNELS = [0, 1, 2, 3, 4, 5, 6, 7, 8]
 FP16_KERNELS = [100, 101, 9, 10]
-FP16_IDS = {9, 10, 11, 12, 100, 101}
-NAMES = {}
 SQUARE = [512, 1024, 2048, 4096, 8192]
 LLM = [(4096, 11008, 4096), (4096, 4096, 11008), (2048, 8192, 8192)]
 SLOW_MAX_SIZE = {1: 4096, 2: 4096}      # naive / coalesced skip 8192 and LLM shapes (hours otherwise)
@@ -93,46 +92,44 @@ def main():
     sampler = ClockSampler(); sampler.start()
     rows = []
     for (M, N, K) in shapes:
+        # 1. correctness pass (beta=0.5, --check): gates each kernel and sizes its timing budget. Its timing is
+        #    not used, because beta != 0 adds a read of C that the timed rounds (beta = 0) do not have.
         pts = {}
+        for kid in kernels:
+            if kid in SLOW_MAX_SIZE and max(M, N, K) > SLOW_MAX_SIZE[kid]:
+                continue
+            r = run_gemm(a.exe, kid, M, N, K, reps=1, warmup=0, check=True, flush=False)
+            st = pts[kid] = {"name": r["name"], "dtype": r["dtype"], "check": "PASS", "rel_err": "", "cpu_err": "",
+                             "reps": a.reps, "warmup": a.warmup, "rounds": a.rounds,
+                             "med": [], "min": [], "clk": [], "pow": [], "tmp": []}
+            if r["status"].startswith("SKIP"):
+                st["check"] = "SKIP_TILE"; continue
+            if r["status"] == "FAIL":
+                print(f"!! kernel {kid} FAILED check at {M}x{N}x{K}: {r['_raw']}", file=sys.stderr)
+                st["check"] = "FAIL"; continue
+            st["rel_err"], st["cpu_err"] = r["rel_err"], r["cpu_rel_err"]
+            if float(r["median_ms"]) * (a.reps + a.warmup) > a.budget_ms:      # very slow point: one short round
+                st.update(reps=3, warmup=1, rounds=1)
+        # 2. timed rounds, interleaved over kernels
         for rnd in range(a.rounds):
-            for kid in kernels:
-                if kid in SLOW_MAX_SIZE and max(M, N, K) > SLOW_MAX_SIZE[kid]:
+            for kid, st in pts.items():
+                if st["check"] != "PASS" or len(st["med"]) >= st["rounds"]:
                     continue
-                st = pts.setdefault(kid, {"med": [], "min": [], "clk": [], "pow": [], "tmp": [], "reduced": False,
-                                          "check": "NA", "cpu_err": "", "rel_err": "", "reps": a.reps, "warmup": a.warmup,
-                                          "skip": False})
-                if st["skip"]: continue
-                reduced = st["reduced"]
-                reps, warm = (3, 1) if reduced else (a.reps, a.warmup)
                 sampler.take()
-                r = run_gemm(a.exe, kid, M, N, K, reps, warm, check=(rnd == 0), flush=a.flush)
+                r = run_gemm(a.exe, kid, M, N, K, st["reps"], st["warmup"], check=False, flush=a.flush)
                 clk, pw, tmp = sampler.take()
-                if r["status"].startswith("SKIP"):
-                    st["skip"] = True; st["check"] = "SKIP_TILE"; continue
-                if r["status"] == "FAIL":
-                    print(f"!! kernel {kid} FAILED check at {M}x{N}x{K}: {r['_raw']}", file=sys.stderr)
-                    st["skip"] = True; st["check"] = "FAIL"; continue
-                if rnd == 0:
-                    st["check"] = "PASS"; st["rel_err"] = r["rel_err"]; st["cpu_err"] = r["cpu_rel_err"]
-                    st["name"] = r["name"]
-                    if float(r["median_ms"]) * (a.reps + a.warmup) > a.budget_ms and not reduced:
-                        st["reduced"] = True; st["reps"], st["warmup"] = 3, 1
-                        st["rounds_cap"] = 1
                 st["med"].append(float(r["median_ms"])); st["min"].append(float(r["min_ms"]))
                 st["clk"].append(clk); st["pow"].append(pw); st["tmp"].append(tmp)
-                if st.get("rounds_cap") and len(st["med"]) >= st["rounds_cap"]:
-                    st["skip"] = True            # enough rounds for a reduced point
-                print(f"[{M}x{N}x{K} r{rnd}] k{kid:<5} {r.get('name',''):<20} {float(r['tflops']):7.2f} TFLOPS  sm={clk:.0f}MHz {pw:.0f}W {tmp:.0f}C", flush=True)
+                print(f"[{M}x{N}x{K} r{rnd}] k{kid:<5} {st['name']:<20} {float(r['tflops']):7.2f} TFLOPS  sm={clk:.0f}MHz {pw:.0f}W {tmp:.0f}C", flush=True)
         for kid, st in pts.items():
-            if not st["med"] and st["check"] in ("SKIP_TILE", "FAIL", "NA"):
-                if st["check"] == "NA": continue
             med = statistics.median(st["med"]) if st["med"] else float("nan")
+            best = min(st["min"]) if st["min"] else float("nan")
             rows.append(dict(
                 gpu=gpu, driver=driver, cuda_toolkit=nvcc, cuda_driver_api=cuda_drv, date=date, max_sm_clock_mhz=maxclk,
-                kernel_id=kid, kernel=st.get("name", ""), dtype="fp16" if (kid in FP16_IDS or 1002 <= kid <= 1004 or 1031 <= kid <= 1032 or 1101 <= kid <= 1108) else "fp32",
-                M=M, N=N, K=K, median_ms=f"{med:.4f}", min_ms=f"{min(st['min']):.4f}" if st["min"] else "",
+                kernel_id=kid, kernel=st["name"], dtype=st["dtype"], M=M, N=N, K=K,
+                median_ms=f"{med:.4f}", min_ms=f"{best:.4f}" if st["min"] else "",
                 tflops=f"{2*M*N*K/(med*1e-3)/1e12:.3f}" if st["med"] else "",
-                tflops_best=f"{2*M*N*K/(min(st['min'])*1e-3)/1e12:.3f}" if st["min"] else "",
+                tflops_best=f"{2*M*N*K/(best*1e-3)/1e12:.3f}" if st["min"] else "",
                 rounds=len(st["med"]), reps=st["reps"], warmup=st["warmup"], flush=int(a.flush),
                 check=st["check"], rel_err_vs_cublas=st["rel_err"], rel_err_vs_cpu=st["cpu_err"],
                 sm_clock_mhz=f"{statistics.median(st['clk']):.0f}" if st["clk"] else "",
