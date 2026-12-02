@@ -14,6 +14,7 @@
 #include "kernels/04_regblock_1d.cuh"
 #include "kernels/05_regblock_2d.cuh"
 #include "kernels/06_vectorized.cuh"
+#include "kernels/07_warptile.cuh"
 //@@KERNEL_INCLUDES@@
 
 // Everything a launcher needs. A/B point to float (Part 1) or __half (Part 2) data.
@@ -51,6 +52,8 @@ static std::vector<KernelInfo> registry() {
     launch_k05((const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
   r.push_back({6, "vectorized", false, 128, 128, 8, [](const GemmArgs& a) {
     launch_k06((const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({7, "warptile", false, 128, 128, 8, [](const GemmArgs& a) {
+    launch_k07((const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
 //@@KERNEL_ENTRIES@@
   return r;
 }
