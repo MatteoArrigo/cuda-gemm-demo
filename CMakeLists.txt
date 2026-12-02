@@ -45,3 +45,18 @@ add_executable(devquery scripts/devquery.cu)
 
 add_executable(peaks scripts/peaks.cu)
 target_include_directories(peaks PRIVATE include)
+
+# Fused attention (FlashAttention-style) benchmark + unfused cuBLAS baseline
+add_executable(attn src/attn_main.cu)
+target_include_directories(attn PRIVATE include src)
+target_link_libraries(attn PRIVATE CUDA::cublas)
+
+# End-to-end transformer layer: fused (this project's kernels) vs library composition
+add_executable(layer src/layer_main.cu)
+target_include_directories(layer PRIVATE include src)
+target_link_libraries(layer PRIVATE CUDA::cublas)
+
+# FP8 (E4M3) Tensor Core GEMM check + benchmark
+add_executable(gemm_fp8 src/fp8_main.cu)
+target_include_directories(gemm_fp8 PRIVATE include src)
+target_link_libraries(gemm_fp8 PRIVATE CUDA::cublas)
