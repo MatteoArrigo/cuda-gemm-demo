@@ -11,7 +11,8 @@
 //                         Bs[idx / BN][idx % BN] = B[(t + idx/BN)*N + bx*BN + idx%BN]
 // Inner loop for each k:
 //     ra[i] = As[ty*TM + i][k]  (TM loads, warp reads 2 distinct addresses -> broadcast-ish)
-//     rb[j] = Bs[k][tx*TN + j]  (TN loads, stride TN across lanes -> 8-way bank pattern, see kernel 6)
+//     rb[j] = Bs[k][tx*TN + j]  (TN loads, stride TN=8 across 16 lanes -> banks 8*tx mod 32 -> 4-way conflict; the 2 ty halves read
+//                                the same addresses (broadcast). ra: the 2 ty values are 64 floats apart -> 2-way. See kernel 6)
 //     acc[i][j] += ra[i] * rb[j]       <- TM*TN = 64 FFMAs per (TM+TN) = 16 loads (0.25 loads/FFMA)
 #pragma once
 #include "common.cuh"
