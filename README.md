@@ -42,6 +42,7 @@ Full data, including LLM shapes (4096×11008×4096, 4096×4096×11008, 2048×819
 * **">100% of cuBLAS" does not mean "faster than cuBLAS in general".** cuBLAS here runs generic `cutlass_80_*` kernels (ncu kernel names), reaching only ~36% of the measured Tensor Core ceiling free-running. The ranking depends on the clock regime: free-running (benchmark) kernel 10 = 116% of cuBLAS GemmEx / 94% of CUTLASS; under ncu's locked ~1.6 GHz clocks kernel 10 = 92% of cuBLAS / 81% of CUTLASS (31.3 vs 33.9 vs 38.7 TFLOPS). Quote both, not one.
 * Naive/coalesced kernels are only run up to 4096 (hours otherwise); slow points use reduced reps (the `reps`, `warmup`, `rounds` columns say so).
 * No L2 flush between launches by default (`--flush` available); small sizes are therefore partly L2-resident (32 MB L2).
+* Extra ids: 11/12 fused/unfused bias+ReLU, 1031/1032 grouped block order, 1002–1004 stage ablation, 1082–1084 padded kernel 8, 1101–1108 tuning sweep.
 * Kernel numbering differs slightly from the original plan: the vectorization and warp-tiling steps of "kernel 6" are kernels 6 and 7, so async pipeline = 8, WMMA = 9, PTX = 10.
 
 ## The steps
@@ -85,13 +86,48 @@ flowchart LR
   ACC -- float2 stores, alpha/beta --> C[(global C fp32)]
 ```
 
+## Stretch goals (kernel 10 extensions)
+All three are template parameters of [`10_mma_ptx.cuh`](src/kernels/10_mma_ptx.cuh); the aligned fast path of the tuned kernel is unchanged. Data: [`results/stretch_sweep.csv`](results/stretch_sweep.csv) (5 interleaved rounds, all 42 points pass `--check`).
+
+* **Arbitrary M (N, K multiples of 8).** `cp.async` with `src-size = 0` zero-fills out-of-range 16-byte chunks, so ragged tiles add zeros; epilogue stores are guarded. N and K must be multiples of 8 (16-byte aligned rows), the same alignment rule cuBLAS needs for tensor-op paths; fully arbitrary N/K would need scalar edge handling (not done). Verified with `--check` on 1001×1000×1000, 333×520×72, 999×1032×520, 4000³, 3001×5000×2000.
+* **Fused epilogue** `relu(alpha·AB + beta·C + bias[col])` (id 11) vs the same GEMM followed by a separate bias+ReLU kernel (id 12). The unfused pass re-reads and re-writes all of C, so its cost is ≈ 8·M·N bytes / DRAM bandwidth; the measured gaps match that prediction (table). ncu: fusing costs nothing in the GEMM (31.28 vs 31.25 TFLOPS under ncu).
+* **Grouped block order** (ids 1031/1032): decodes a 1-D grid so consecutive blocks walk GROUP tile-rows. **ncu proves the traffic effect**: DRAM 464 MB → 228 MB (group 4) → 163 MB (group 8), L2 hit 75% → 88% → 92% (cuBLAS: 369 MB, 92%). **But under ncu's locked clocks kernel time does not change** (4.40 / 4.44 / 4.41 ms, tensor pipe 73–74%), so L2 traffic was not the limiter there. The +9–16% in the free-running benchmark below is not explained by that profile; a possible cause (less DRAM power → more clock headroom on this power-capped laptop part) is a hypothesis I have not tested. Group 8 at 8192³ was *slower* than default in one measurement, so treat the gains as indicative.
+
+### Fused vs unfused bias+ReLU epilogue (median ms, kernel 10 tile; fused = id 11, unfused = GEMM + separate pass = id 12)
+
+| shape | GEMM only (10) | fused (11) | unfused (12) | fused speed-up vs unfused | extra C traffic of unfused pass (2·4·M·N bytes at 328 GB/s) |
+|---|---|---|---|---|---|
+| 2048x2048x2048 | 0.395 | 0.391 | 0.414 | +5.9% | 0.10 ms (measured gap 0.02 ms) |
+| 4096x4096x4096 | 4.748 | 4.546 | 4.833 | +6.3% | 0.41 ms (measured gap 0.29 ms) |
+| 8192x8192x8192 | 41.285 | 40.831 | 41.909 | +2.6% | 1.64 ms (measured gap 1.08 ms) |
+| 4096x11008x4096 | 12.275 | 12.185 | 13.515 | +10.9% | 1.10 ms (measured gap 1.33 ms) |
+| 4000x4000x4000 | 4.440 | 4.497 | 4.805 | +6.9% | 0.39 ms (measured gap 0.31 ms) |
+| 3001x5000x2000 | 2.046 | 2.053 | 2.454 | +19.6% | 0.37 ms (measured gap 0.40 ms) |
+
+### Grouped (L2-friendly) block order (median TFLOPS)
+
+| shape | default order (10) | group 4 (1031) | group 8 (1032) |
+|---|---|---|---|
+| 2048x2048x2048 | 43.5 | 43.2 | 43.7 |
+| 4096x4096x4096 | 28.9 | 31.5 | 32.5 |
+| 8192x8192x8192 | 26.6 | 30.8 | 25.5 |
+| 4096x11008x4096 | 30.1 | 33.6 | 33.8 |
+
+### Ragged shapes (EDGE path; median TFLOPS, % of cuBLAS GemmEx)
+
+| shape | mma_ptx (10) | cuBLAS GemmEx | CUTLASS |
+|---|---|---|---|
+| 4000x4000x4000 | 28.8 (111%) | 26.0 | 32.3 |
+| 3001x5000x2000 | 29.3 (108%) | 27.1 | 36.6 |
+
+
 ## Correctness
 See [`docs/correctness.md`](docs/correctness.md): fixed seeds, whole-matrix comparison to cuBLAS, independent double-precision CPU recheck of 512 samples, K-scaled FP16 tolerance justified there.
 
 ## Profiling under WSL2 (what it took)
 `ncu` 2025.1.1 (CUDA 12.8) failed with `Failed to initialize the profiler: LibraryNotLoaded` on a Windows 596.71 driver (CUDA 13.2) regardless of counter permissions (`RmProfilingAdminOnly=0`, two restarts did not help). **The fix was a newer Nsight Compute**: `sudo apt install nsight-compute-2026.1.1` (from the NVIDIA WSL repo), run as `/opt/nvidia/nsight-compute/2026.1.1/ncu` with `LD_LIBRARY_PATH=/usr/lib/wsl/lib`. Counter permission in Windows (NVIDIA Control Panel → Developer → Manage GPU Performance Counters, or `RmProfilingAdminOnly=0`) is also required.
 * ncu: `scripts/profile_all.sh` → `profiles/ncu_summary.csv`; findings in [`docs/ncu_findings.md`](docs/ncu_findings.md).
-* nsys: a timeline of a short run recorded no CUDA kernel events under WSL2 (limitation; not used).
+* **nsys:** same cause as ncu. nsys 2024.6.2 (CUDA 12.8 toolkit) recorded no CUDA events on this driver; `sudo apt install nsight-systems-2026.1.3` fixes it (binary: `/opt/nvidia/nsight-systems/2026.1.3/target-linux-x64/nsys`). Kernel summary of a benchmark run: [`profiles/nsys_kernel_summary.txt`](profiles/nsys_kernel_summary.txt) (the `.nsys-rep` is gitignored). Practical note: wrapping a long, many-process sweep hung at report finalization; the committed capture is a shorter run (`nsys profile --trace=cuda,osrt python3 bench/run_all.py --sizes 2048 --no-llm --kernels 0,3,4,5,6,7,8,100,101,9,10 --rounds 1`, then `nsys stats --report cuda_gpu_kern_sum`). It confirms cuBLAS launches `cutlass_80_simt_sgemm_128x64_8x5` and `cutlass_80_tensorop_s16816gemm_f16_64x64_32x6`.
 * SASS: [`docs/sass_summary.md`](docs/sass_summary.md), snippets in [`docs/sass/`](docs/sass/).
 
 ## Reproduce
@@ -105,6 +141,7 @@ python3 -m venv .venv && .venv/bin/pip install matplotlib pandas numpy
 python3 bench/run_all.py --rounds 3 --out results/full_sweep.csv      # ~25 min
 .venv/bin/python scripts/plot_perf.py results/full_sweep.csv
 python3 scripts/sass_report.py build-sm120/gemm
+python3 bench/run_all.py --kernels 100,101,10,11,12,1031,1032 --sizes 2048,4096,8192 --shapes 4096x11008x4096,4000x4000x4000,3001x5000x2000 --rounds 5 --out results/stretch_sweep.csv
 build-sm120/peaks                                   # sustained ceilings
 scripts/profile_all.sh build-sm120                  # ncu >= 2026.1 + GPU counters (see 'Profiling under WSL2')
 .venv/bin/python scripts/roofline.py profiles/ncu_summary.csv results/peaks.json
@@ -112,7 +149,7 @@ scripts/profile_all.sh build-sm120                  # ncu >= 2026.1 + GPU counte
 Other GPUs: change `CMAKE_CUDA_ARCHITECTURES`. Kernels 8–10 need sm_80+; on sm_75 the `m16n8k16` path would need `m16n8k8`.
 
 ## What's next
-Hopper `wgmma` + TMA (not available on this sm_120 part), a CuTe/CUTLASS 3.x port, arbitrary M/N/K via predicated tiles, epilogue fusion (bias+ReLU), a FlashAttention-style fused kernel.
+Hopper `wgmma` + TMA (not available on this sm_120 part), a CuTe/CUTLASS 3.x port, scalar edge handling for N/K not multiple of 8, grouped ordering for the FP32 kernels (cuBLAS's FP32 kernel moves 5× less DRAM than kernel 8), software-pipelining the ldmatrix→mma fragments in kernel 10 (the untested hypothesis for its `wait` stalls), a FlashAttention-style fused kernel.
 
 ## References
 * S. Boehm, "How to Optimize a CUDA Matmul Kernel for cuBLAS-like Performance" — the progression of ideas (coalescing → tiling → register blocking → vectorization → warp tiling); code here is written independently.

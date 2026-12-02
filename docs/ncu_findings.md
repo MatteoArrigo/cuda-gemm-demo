@@ -36,6 +36,9 @@ Raw per-kernel reports are gitignored (`profiles/*.ncu-rep`); the extracted metr
 * **10 mma.sync + ldmatrix + swizzle + cp.async** — shared-memory conflicts **1,827** over 35.7 M wavefronts: the swizzle works. Tensor pipe 74% (cuBLAS 87%, CUTLASS 95%). 190 registers/thread → one 8-warp block per SM → achieved occupancy 16.6%. Stalls: `wait` (fixed-latency dependency), `math_pipe_throttle`, `barrier`. DRAM 464 MB. The 74% → 95% tensor-pipe gap to CUTLASS is the remaining headroom; software-pipelining the ldmatrix → mma fragments across k16 steps is the untested hypothesis for the `wait` stalls.
 * **cuBLAS FP16** here is `cutlass_80_tensorop_s16816gemm_f16_64x64_32x6` (small tile, 96 regs, 6 stages): again a generic sm_80 kernel running on sm_120.
 
+## Stretch features under ncu (4096³)
+Grouped block order cuts DRAM traffic 464 → 228 MB (group 4) → 163 MB (group 8) and raises L2 hit rate 75% → 88% → 92%, but kernel time under locked clocks is unchanged (4397 / 4443 / 4410 µs; tensor pipe 73.6 / 72.5 / 72.5%). The fused bias+ReLU epilogue (id 11) has the same kernel time as the plain GEMM (31.28 vs 31.25 TFLOPS). See the README for the free-running benchmark, which does show gains for grouping; that discrepancy is unexplained.
+
 ## Roofline (ceilings measured by `scripts/peaks.cu`: FP32 16.7 TFLOPS, tensor 72.8 TFLOPS, DRAM 328 GB/s)
 Arithmetic intensity = 2·M·N·K / (ncu DRAM bytes). Ridge points: 51 FLOP/B (FP32), 222 FLOP/B (tensor).
 ```

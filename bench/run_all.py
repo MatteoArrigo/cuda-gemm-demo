@@ -16,6 +16,7 @@ import argparse, csv, datetime, os, re, statistics, subprocess, sys, threading, 
 
 FP32_KERNELS = [0, 1, 2, 3, 4, 5, 6, 7, 8]
 FP16_KERNELS = [100, 101, 9, 10]
+FP16_IDS = {9, 10, 11, 12, 100, 101}
 NAMES = {}
 SQUARE = [512, 1024, 2048, 4096, 8192]
 LLM = [(4096, 11008, 4096), (4096, 4096, 11008), (2048, 8192, 8192)]
@@ -128,7 +129,7 @@ def main():
             med = statistics.median(st["med"]) if st["med"] else float("nan")
             rows.append(dict(
                 gpu=gpu, driver=driver, cuda_toolkit=nvcc, cuda_driver_api=cuda_drv, date=date, max_sm_clock_mhz=maxclk,
-                kernel_id=kid, kernel=st.get("name", ""), dtype="fp16" if (kid in (9, 10, 100, 101) or 1002 <= kid <= 1004 or 1101 <= kid <= 1108) else "fp32",
+                kernel_id=kid, kernel=st.get("name", ""), dtype="fp16" if (kid in FP16_IDS or 1002 <= kid <= 1004 or 1031 <= kid <= 1032 or 1101 <= kid <= 1108) else "fp32",
                 M=M, N=N, K=K, median_ms=f"{med:.4f}", min_ms=f"{min(st['min']):.4f}" if st["min"] else "",
                 tflops=f"{2*M*N*K/(med*1e-3)/1e12:.3f}" if st["med"] else "",
                 tflops_best=f"{2*M*N*K/(min(st['min'])*1e-3)/1e12:.3f}" if st["min"] else "",

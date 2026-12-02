@@ -9,8 +9,8 @@ NCU=${NCU:-/opt/nvidia/nsight-compute/2026.1.1/ncu}
 export LD_LIBRARY_PATH=/usr/lib/wsl/lib:/usr/local/cuda-12.8/lib64:${LD_LIBRARY_PATH:-}
 mkdir -p profiles
 # id : kernel-name regex : problem size (naive/coalesced are profiled at 2048 - ncu replays each pass ~40x)
-declare -A RX=( [1]="k01_" [2]="k02_" [3]="k03_" [4]="k04_" [5]="k05_" [6]="k06_" [7]="k07_" [8]="k08_" [9]="k09_" [10]="k10_" )
-for id in 1 2 3 4 5 6 7 8 9 10 0 100 101; do
+declare -A RX=( [1]="k01_" [2]="k02_" [3]="k03_" [4]="k04_" [5]="k05_" [6]="k06_" [7]="k07_" [8]="k08_" [9]="k09_" [10]="k10_" [11]="k10_" [1031]="k10_" [1032]="k10_" )
+for id in 1 2 3 4 5 6 7 8 9 10 11 1031 1032 0 100 101; do
   size=4096; [[ $id == 1 || $id == 2 ]] && size=2048
   skip=0; [[ $id == 100 || $id == 101 ]] && skip=2   # no -k filter there: skip the 2 fp32->fp16 conversion kernels (k9/k10 are name-filtered)
   sel=(); [[ -n "${RX[$id]:-}" ]] && sel=(-k "regex:${RX[$id]}")

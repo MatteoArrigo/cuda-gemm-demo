@@ -11,6 +11,9 @@
 | 8 | async_3stage | 4096³ | 7.14 | 128 | 33.0 | 135,506,673 / 0 | 0/0 | 2,340 | 47 | 76% FMA | 3.02 | not_selected=2.27; selected=1.00; dispatch_stall=0.82 |
 | 9 | wmma | 4096³ | 32.63 | 122 | 32.7 | 255,136 / 9,827,001 | 0/0 | 788 | 67 | 78% tensor | 0.82 | long_scoreboard=4.98; wait=4.08; math_pipe_throttle=2.93 |
 | 10 | mma_ptx | 4096³ | 31.25 | 190 | 16.6 | 1,827 / 0 | 0/0 | 464 | 75 | 74% tensor | 0.72 | wait=3.92; math_pipe_throttle=2.62; barrier=1.28 |
+| 11 | mma_ptx_fused_bias_relu | 4096³ | 31.28 | 188 | 16.7 | 974 / 0 | 0/0 | 450 | 76 | 73% tensor | 0.71 | wait=3.98; math_pipe_throttle=2.74; barrier=1.21 |
 | 100 | cublas_gemmex_f16 | 4096³ | 33.92 | 96 | 16.6 | 200,821 / 120,580 | 0/0 | 369 | 92 | 87% tensor | 1.24 | wait=2.02; math_pipe_throttle=1.99; selected=1.00 |
 | 101 | cutlass_f16 | 4096³ | 38.68 | 238 | 16.5 | 158,756 / 68,094 | 0/0 | 546 | 78 | 95% tensor | 0.78 | math_pipe_throttle=4.22; wait=3.98; selected=1.00 |
+| 1031 | mma_ptx_group4 | 4096³ | 30.94 | 190 | 16.6 | 1,129 / 0 | 0/0 | 228 | 88 | 73% tensor | 0.70 | wait=4.07; math_pipe_throttle=2.74; barrier=1.43 |
+| 1032 | mma_ptx_group8 | 4096³ | 31.17 | 190 | 16.6 | 1,130 / 0 | 0/0 | 163 | 92 | 73% tensor | 0.70 | wait=4.07; math_pipe_throttle=2.74; barrier=1.43 |
 | 1083 | async_3stage_pad4 | 4096³ | 6.65 | 128 | 16.7 | 5 / 0 | 0/0 | 2,377 | 57 | 70% FMA | 2.76 | selected=1.00; not_selected=0.83; dispatch_stall=0.47 |
