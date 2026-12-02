@@ -21,6 +21,10 @@
 #include "kernels/08_async_pipeline.cuh"
 #include "kernels/09_wmma.cuh"
 #include "kernels/10_mma_ptx.cuh"
+#include "kernels/15_tma_ws.cuh"
+#ifdef WITH_CUTLASS
+#include "kernels/14_cute_mma.cuh"
+#endif
 //@@KERNEL_INCLUDES@@
 
 // Everything a launcher needs. A/B point to float (Part 1) or __half (Part 2) data.
@@ -115,6 +119,20 @@ static std::vector<KernelInfo> registry() {
     launch_k10<256, 128, 32, 64, 64, 3, 0, 1>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream, a.bias); }, true});
   r.push_back({12, "mma_ptx_unfused_bias_relu", true, 1, 8, 8, [](const GemmArgs& a) {
     launch_k10_unfused_bias_relu((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream, a.bias); }, true});
+#ifdef WITH_CUTLASS
+  // ---- kernel 14: kernel 10 re-written with CuTe (same tile configs as 10 / 1101 / 1104 / 1105 for a 1:1 comparison) ----
+  r.push_back({14, "cute_mma", true, 256, 128, 32, [](const GemmArgs& a) {
+    k14::launch<256, 128, 32, 64, 64, 3>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({1401, "cute_128x128x32_w64x64_s3", true, 128, 128, 32, [](const GemmArgs& a) {
+    k14::launch<128, 128, 32, 64, 64, 3>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({1404, "cute_128x128x64_w64x32_s3", true, 128, 128, 64, [](const GemmArgs& a) {
+    k14::launch<128, 128, 64, 64, 32, 3>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({1405, "cute_128x128x32_w32x64_s4", true, 128, 128, 32, [](const GemmArgs& a) {
+    k14::launch<128, 128, 32, 32, 64, 4>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+#endif
+  // ---- kernel 15: kernel 10's math, TMA + mbarrier ring + warp-specialised producer (sm_90+ copy engine, no wgmma) ----
+  r.push_back({15, "tma_ws", true, 256, 128, 32, [](const GemmArgs& a) {
+    k15::launch((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
 //@@KERNEL_ENTRIES@@
   return r;
 }

@@ -16,7 +16,7 @@ Methodology (also documented in the README):
 import argparse, csv, datetime, os, re, statistics, subprocess, sys, threading
 
 FP32_KERNELS = [0, 1, 2, 3, 4, 5, 6, 7, 8]
-FP16_KERNELS = [100, 101, 9, 10]
+FP16_KERNELS = [100, 101, 9, 10, 14, 15]
 SQUARE = [512, 1024, 2048, 4096, 8192]
 LLM = [(4096, 11008, 4096), (4096, 4096, 11008), (2048, 8192, 8192)]
 SLOW_MAX_SIZE = {1: 4096, 2: 4096}      # naive / coalesced skip 8192 and LLM shapes (hours otherwise)
