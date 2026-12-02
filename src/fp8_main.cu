@@ -1,5 +1,5 @@
 // fp8_main.cu — FP8 E4M3 GEMM check + benchmark, same process / same shapes as the FP16 kernel 10 and cuBLAS FP16.
-//   ./gemm_fp8 --m 4096 --n 4096 --k 4096 [--reps 20] [--tile 0|1|2]
+//   ./gemm_fp8 --m 4096 --n 4096 --k 4096 [--size S] [--reps 20]
 // Reference: the FP8 inputs are exactly representable in FP16, so dequantising and running cuBLAS GemmEx (FP16 in,
 // FP32 accumulate) computes the same products; plus an FP64 CPU recheck of 512 samples.
 #include <cuda_fp8.h>
@@ -38,8 +38,10 @@ int main(int argc, char** argv) {
   int M = 4096, N = 4096, K = 4096, reps = 20;
   for (int i = 1; i < argc; ++i) {
     auto is = [&](const char* s) { return !strcmp(argv[i], s); };
-    if (is("--m")) M = atoi(argv[++i]); else if (is("--n")) N = atoi(argv[++i]); else if (is("--k")) K = atoi(argv[++i]);
-    else if (is("--size")) M = N = K = atoi(argv[++i]); else if (is("--reps")) reps = atoi(argv[++i]);
+    auto nxt = [&]() { if (i + 1 >= argc) { fprintf(stderr, "missing value for %s\n", argv[i]); exit(2); } return argv[++i]; };
+    if (is("--m")) M = atoi(nxt()); else if (is("--n")) N = atoi(nxt()); else if (is("--k")) K = atoi(nxt());
+    else if (is("--size")) M = N = K = atoi(nxt()); else if (is("--reps")) reps = atoi(nxt());
+    else { fprintf(stderr, "unknown arg %s\n", argv[i]); return 2; }
   }
   if (M % 256 || N % 128 || K % 64) { printf("RESULT status=SKIP (needs M%%256 N%%128 K%%64)\n"); return 0; }
   const size_t nA = (size_t)M * K, nB = (size_t)N * K, nC = (size_t)M * N;
