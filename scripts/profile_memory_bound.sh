@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Nsight Compute (--set full) for the memory-bound kernels of Part "memory-bound inference kernels", then extraction.
+#   usage: scripts/profile_memory_bound.sh [build-dir]       (ncu >= 2026.1 + GPU counters, see docs/gemm_walkthrough.md)
+# ncu flushes caches between replay passes (--cache-control all, the default), the same "from DRAM" regime as the
+# benchmarks. Each case profiles ALL kernels of one implementation (e.g. split kernel + combine, or the 3 unfused kernels);
+# the extractor sums their durations and DRAM bytes. Reports: profiles/mb_*.ncu-rep (gitignored);
+# summary: profiles/ncu_memory_bound.csv (committed).
+set -euo pipefail
+BUILD=${1:-build-sm120}
+NCU=${NCU:-/opt/nvidia/nsight-compute/2026.1.1/ncu}
+export LD_LIBRARY_PATH=/usr/lib/wsl/lib:/usr/local/cuda-12.8/lib64:${LD_LIBRARY_PATH:-}
+mkdir -p profiles
+prof() {   # name, kernel regex, launch count, command...
+  local name=$1 rx=$2 cnt=$3; shift 3
+  echo "== $name"
+  $NCU --set full -k "regex:$rx" --launch-count "$cnt" -f -o "profiles/mb_$name" "$@" > /dev/null
+}
+DEC="$BUILD/decode --hq 32 --reps 1 --warmup 0"
+prof dec_v1_b1_g4_32k    "paged|combine" 1 $DEC --impl v1 --b 1 --hkv 8 --d 128 --ctx 32768
+prof dec_v2_b1_g4_32k    "paged|combine" 2 $DEC --impl v2 --b 1 --hkv 8 --d 128 --ctx 32768
+prof dec_v3_b1_g4_32k    "paged|combine" 2 $DEC --impl v3 --b 1 --hkv 8 --d 128 --ctx 32768
+prof dec_v2_b32_g8_8k    "paged|combine" 2 $DEC --impl v2 --b 32 --hkv 4 --d 128 --ctx 8192
+prof dec_v3_b32_g8_8k    "paged|combine" 2 $DEC --impl v3 --b 32 --hkv 4 --d 128 --ctx 8192
+prof dec_v2_b8_g8_d64_1k "paged|combine" 2 $DEC --impl v2 --b 8 --hkv 4 --d 64 --ctx 1024
+prof dec_v3_b8_g8_d64_1k "paged|combine" 2 $DEC --impl v3 --b 8 --hkv 4 --d 64 --ctx 1024
+GEMV="$BUILD/gemv --reps 1 --warmup 0"
+for M in 1 16; do
+  prof gemv_w4_m${M}_11008x4096     "wq_gemm" 1 $GEMV --impl w4  --m $M --n 11008 --k 4096
+  prof gemv_fp8_m${M}_11008x4096    "wq_gemm" 1 $GEMV --impl fp8 --m $M --n 11008 --k 4096
+  prof gemv_cublas_m${M}_11008x4096 "."       1 $GEMV --impl cublas --m $M --n 11008 --k 4096
+done
+NORM="$BUILD/norm --reps 1 --warmup 0 --t 4096 --h 4096"
+prof norm_fused_4096   "fused_add"                        1 $NORM --impl fused
+prof norm_unfused_4096 "add_kernel|rmsnorm|quant_fp8"     3 $NORM --impl unfused
+python3 scripts/ncu_memory_bound.py profiles/mb_*.ncu-rep > profiles/ncu_memory_bound.csv
+echo "wrote profiles/ncu_memory_bound.csv"
