@@ -1,0 +1,9 @@
+gpu,driver,cuda_toolkit,cuda_driver_api,date,max_sm_clock_mhz,kernel_id,kernel,dtype,M,N,K,median_ms,min_ms,tflops,tflops_best,rounds,reps,warmup,flush,check,rel_err_vs_cublas,rel_err_vs_cpu,sm_clock_mhz,power_w,temp_c_max,pct_of_cublas
+NVIDIA RTX PRO 2000 Blackwell Generation Laptop GPU,596.71,12.8,13.2,2026-12-02,3090,0,cublas_sgemm,fp32,4096,4096,4096,23.1981,20.3866,5.925,6.742,5,20,5,0,PASS,0.000e+00,1.858e-06,1447,17.7,62,100.0
+NVIDIA RTX PRO 2000 Blackwell Generation Laptop GPU,596.71,12.8,13.2,2026-12-02,3090,6,vectorized,fp32,4096,4096,4096,26.3130,24.0339,5.223,5.719,5,20,5,0,PASS,0.000e+00,1.858e-06,1447,33.0,64,88.2
+NVIDIA RTX PRO 2000 Blackwell Generation Laptop GPU,596.71,12.8,13.2,2026-12-02,3090,82,async_2stage,fp32,4096,4096,4096,25.1488,24.2903,5.465,5.658,5,20,5,0,PASS,0.000e+00,1.858e-06,1305,33.2,63,92.2
+NVIDIA RTX PRO 2000 Blackwell Generation Laptop GPU,596.71,12.8,13.2,2026-12-02,3090,8,async_3stage,fp32,4096,4096,4096,25.7700,24.2778,5.333,5.661,5,20,5,0,PASS,0.000e+00,1.858e-06,1290,39.8,64,90.0
+NVIDIA RTX PRO 2000 Blackwell Generation Laptop GPU,596.71,12.8,13.2,2026-12-02,3090,84,async_4stage,fp32,4096,4096,4096,26.7086,23.5285,5.146,5.841,5,20,5,0,PASS,0.000e+00,1.858e-06,1436,32.7,64,86.9
+NVIDIA RTX PRO 2000 Blackwell Generation Laptop GPU,596.71,12.8,13.2,2026-12-02,3090,1082,async_2stage_pad4,fp32,4096,4096,4096,29.4528,24.4643,4.666,5.618,5,20,5,0,PASS,0.000e+00,1.858e-06,1395,28.2,64,78.8
+NVIDIA RTX PRO 2000 Blackwell Generation Laptop GPU,596.71,12.8,13.2,2026-12-02,3090,1083,async_3stage_pad4,fp32,4096,4096,4096,26.5563,24.2051,5.175,5.678,5,20,5,0,PASS,0.000e+00,1.858e-06,1350,32.5,63,87.4
+NVIDIA RTX PRO 2000 Blackwell Generation Laptop GPU,596.71,12.8,13.2,2026-12-02,3090,1084,async_4stage_pad4,fp32,4096,4096,4096,30.0097,24.4113,4.580,5.630,5,20,5,0,PASS,0.000e+00,1.858e-06,1432,28.8,64,77.3

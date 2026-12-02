@@ -100,6 +100,13 @@ static std::vector<KernelInfo> registry() {
     launch_k10<128, 64, 32, 32, 32, 4>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
   r.push_back({1108, "mma_128x128x32_w64x32_s5", true, 128, 128, 32, [](const GemmArgs& a) {
     launch_k10<128, 128, 32, 64, 32, 5>((const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  // A-tile padding ablation of kernel 8 (PAD=4 removes smem load conflicts, costs smem)
+  r.push_back({1082, "async_2stage_pad4", false, 128, 128, 16, [](const GemmArgs& a) {
+    launch_k08<2, 4>((const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({1083, "async_3stage_pad4", false, 128, 128, 16, [](const GemmArgs& a) {
+    launch_k08<3, 4>((const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
+  r.push_back({1084, "async_4stage_pad4", false, 128, 128, 16, [](const GemmArgs& a) {
+    launch_k08<4, 4>((const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
 //@@KERNEL_ENTRIES@@
   return r;
 }

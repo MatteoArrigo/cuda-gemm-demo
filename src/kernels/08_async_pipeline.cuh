@@ -5,8 +5,15 @@
 //
 // A is NOT transposed here: cp.async copies bytes verbatim, so As keeps the global layout
 // As[m][k] (k contiguous). Instead each thread reads float4 along k (4 consecutive k of one
-// row) -> 8 rows x 1 LDS.128 serves 4 k-steps. The 8 lanes of a quarter-warp share lane_m, i.e.
-// the same row => broadcast, so these LDS.128 are bank-conflict-free without padding.
+// row) -> 8 rows x 1 LDS.128 serves 4 k-steps.
+// Bank conflicts (found with ncu, l1tex__data_bank_conflicts_pipe_lsu_mem_shared_op_ld = 135 M
+// without padding): lane groups lane_m and lane_m+1 read rows 4 apart. With a 16-float row
+// (64 B) that is 256 B = 2 x 128 B, i.e. identical banks -> 2-way conflict. Padding the row to
+// BK+4 floats (80 B, still 16 B aligned for cp.async) makes the row stride 320 B = 64 B mod 128:
+// the two groups land on different halves of the 32 banks (PAD=4; PAD=0 is the unpadded version).
+// Trade-off measured with ncu: padding removes the conflicts but grows the stage by 4 KB, so a
+// 3-stage block needs 55 KB instead of 49 KB and only ONE block fits in the 100 KB of an SM
+// (occupancy limit 2 -> 1). See docs/ncu_findings.md.
 //
 // Pipeline (S = STAGES, tiles numbered kt = 0 .. K/BK-1):
 //   prologue: issue tiles 0..S-2, one commit group each
@@ -21,14 +28,15 @@
 #include "common.cuh"
 #include "ptx.cuh"
 
-template <int BM, int BN, int BK, int WM, int WN, int STAGES>
+template <int BM, int BN, int BK, int WM, int WN, int STAGES, int PAD>
 __global__ void __launch_bounds__((BM / WM) * (BN / WN) * 32)
 k08_async(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ C,
           int M, int N, int K, float alpha, float beta) {
   constexpr int WARPS_N = BN / WN, NT = (BM / WM) * WARPS_N * 32;
   constexpr int LANES_N = 8, LANES_M = 4;
   constexpr int WMITER = WM / (LANES_M * 4), WNITER = WN / (LANES_N * 4);
-  constexpr int A_STAGE = BM * BK, B_STAGE = BK * BN;
+  constexpr int BKP = BK + PAD;                     // padded row stride of the A tile (floats), see header
+  constexpr int A_STAGE = BM * BKP, B_STAGE = BK * BN;
   constexpr int A_F4 = BM * BK / 4 / NT, B_F4 = BK * BN / 4 / NT;     // float4 copies per thread
   static_assert(BM * BK / 4 % NT == 0 && BK * BN / 4 % NT == 0, "tile copies must divide evenly");
   static_assert(BK % 4 == 0, "k is consumed 4 at a time");
@@ -47,7 +55,7 @@ k08_async(const float* __restrict__ A, const float* __restrict__ B, float* __res
 #pragma unroll
     for (int i = 0; i < A_F4; ++i) {
       int idx = tid + i * NT, row = idx / (BK / 4), c4 = idx % (BK / 4);
-      cp_async16(&As[slot * A_STAGE + row * BK + c4 * 4], &Ablk[(size_t)row * K + kt * BK + c4 * 4]);
+      cp_async16(&As[slot * A_STAGE + row * BKP + c4 * 4], &Ablk[(size_t)row * K + kt * BK + c4 * 4]);
     }
 #pragma unroll
     for (int i = 0; i < B_F4; ++i) {
@@ -80,7 +88,7 @@ k08_async(const float* __restrict__ A, const float* __restrict__ B, float* __res
 #pragma unroll
         for (int i = 0; i < 4; ++i)
           *reinterpret_cast<float4*>(ra[wm * 4 + i]) = *reinterpret_cast<const float4*>(
-              &a[(warp_m * WM + wm * (LANES_M * 4) + lane_m * 4 + i) * BK + kk]);
+              &a[(warp_m * WM + wm * (LANES_M * 4) + lane_m * 4 + i) * BKP + kk]);
 #pragma unroll
       for (int j = 0; j < 4; ++j) {
         float rb[WNITER][4];
@@ -117,12 +125,12 @@ k08_async(const float* __restrict__ A, const float* __restrict__ B, float* __res
       }
 }
 
-template <int STAGES>
+template <int STAGES, int PAD = 0>
 inline void launch_k08(const float* A, const float* B, float* C, int M, int N, int K,
                        float alpha, float beta, cudaStream_t s) {
   constexpr int BM = 128, BN = 128, BK = 16, WM = 32, WN = 64;
-  constexpr size_t smem = (size_t)STAGES * (BM * BK + BK * BN) * sizeof(float);
-  auto kern = k08_async<BM, BN, BK, WM, WN, STAGES>;
+  constexpr size_t smem = (size_t)STAGES * (BM * (BK + PAD) + BK * BN) * sizeof(float);
+  auto kern = k08_async<BM, BN, BK, WM, WN, STAGES, PAD>;
   if (smem > 48 * 1024) CUDA_CHECK(cudaFuncSetAttribute(kern, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem));
   dim3 grid(cdiv(N, BN), cdiv(M, BM));
   kern<<<grid, (BM / WM) * (BN / WN) * 32, smem, s>>>(A, B, C, M, N, K, alpha, beta);
