@@ -8,6 +8,7 @@
 #include "baselines.cuh"
 #include "common.cuh"
 // ---- kernels are registered below; each step of the project adds one include + one entry ----
+#include "kernels/01_naive.cuh"
 //@@KERNEL_INCLUDES@@
 
 // Everything a launcher needs. A/B point to float (Part 1) or __half (Part 2) data.
@@ -33,6 +34,8 @@ static std::vector<KernelInfo> registry() {
     cublas_sgemm_rowmajor(g_cublas, (const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta); }});
   r.push_back({100, "cublas_gemmex_f16", true, 0, 0, 0, [](const GemmArgs& a) {
     cublas_gemmex_f16_rowmajor(g_cublas, (const __half*)a.A, (const __half*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta); }});
+  r.push_back({1, "naive", false, 32, 32, 0, [](const GemmArgs& a) {
+    launch_k01((const float*)a.A, (const float*)a.B, a.C, a.M, a.N, a.K, a.alpha, a.beta, a.stream); }});
 //@@KERNEL_ENTRIES@@
   return r;
 }
