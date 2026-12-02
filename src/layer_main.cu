@@ -42,7 +42,7 @@ static Vd gemm_cpu(const Vd& X, const std::vector<float>& W, const std::vector<f
 
 int main(int argc, char** argv) {
   LayerDims d{2, 1024, 16, 64};
-  int reps = 20, warmup = 5, variant = -1;
+  int reps = 20, warmup = 5, variant = kFlashAuto;
   bool check = false, cpu_check = false; std::string impl = "fused";
   for (int i = 1; i < argc; ++i) {
     auto is = [&](const char* s) { return !strcmp(argv[i], s); };
@@ -52,9 +52,9 @@ int main(int argc, char** argv) {
     else if (is("--variant")) variant = atoi(nxt()); else if (is("--check")) check = true; else if (is("--cpu-check")) cpu_check = true;
     else { fprintf(stderr, "unknown arg %s\n", argv[i]); return 2; }
   }
-  if (variant < 0) variant = (d.D == 64) ? 1 : 1;       // causal winner of results/attn_tuning.csv (BM64/BN32)
   const int T = d.T(), dm = d.dm(), dff = d.dff();
-  if (dm % 256 || d.S % 8) { fprintf(stderr, "need H*D %% 256 == 0 and S %% 8 == 0\n"); return 2; }
+  // LayerNorm runs dm/8 threads per row (whole warps, <= 1024); the unfused attention baseline needs S % 8 == 0.
+  if (dm % 256 || dm > 8192 || d.S % 8) { fprintf(stderr, "need H*D %% 256 == 0, H*D <= 8192 and S %% 8 == 0\n"); return 2; }
 
   auto wscale = [](int fan_in) { return std::sqrt(3.f / fan_in); };
   std::vector<float> hx = rnd((size_t)T * dm, 1, 2.f), hg1 = rnd(dm, 2, 0.1f, 1.f), hb1 = rnd(dm, 3, 0.1f),
@@ -125,7 +125,7 @@ int main(int argc, char** argv) {
     CUDA_CHECK(cudaGetLastError());
     if (i >= warmup) ms.push_back(t);
   }
-  const double flops = 24.0 * T * (double)dm * dm + 2.0 * d.B * (double)d.S * d.S * dm;     // 6 GEMMs + causal attention
+  const double flops = 24.0 * T * (double)dm * dm + 2.0 * d.B * (double)d.S * d.S * dm;     // 4 GEMMs (QKV, out, MLP up, MLP down) + causal attention
   double med = median(ms);
   printf("RESULT impl=%s B=%d S=%d H=%d D=%d dm=%d tokens=%d status=%s cpu_rel_err=%.3e fused_vs_library_rel_err=%.3e median_ms=%.4f tflops=%.3f tokens_per_s=%.0f\n",
          impl.c_str(), d.B, d.S, d.H, d.D, dm, T, status, cpu_err, cross_err, med, flops / (med * 1e-3) / 1e12, T / (med * 1e-3));

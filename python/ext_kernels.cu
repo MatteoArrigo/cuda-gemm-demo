@@ -8,7 +8,7 @@ void ext_gemm_f16(const void* X, const void* W, void* Y, int M, int N, int K, in
   gemm_f16_out((const __half*)X, (const __half*)W, (__half*)Y, M, N, K, epi, (const __half*)bias, (const __half*)res, s);
 }
 
-// Strides in elements; d is contiguous. Out is contiguous [B,H,S,D].
+// Strides in elements (batch, head, seq) for each tensor; the head dim d is contiguous.
 void ext_flash_attn(const void* q, const void* k, const void* v, void* o, int B, int H, int S, int D, bool causal,
                     const long long* qs, const long long* ks, const long long* vs, const long long* os, cudaStream_t s) {
   AttnParams p{};
@@ -17,5 +17,5 @@ void ext_flash_attn(const void* q, const void* k, const void* v, void* o, int B,
   p.vs_b = vs[0]; p.vs_h = vs[1]; p.vs_s = vs[2];
   p.os_b = os[0]; p.os_h = os[1]; p.os_s = os[2];
   p.scale = 1.0f / sqrtf((float)D);
-  launch_flash(p, D, causal, causal ? 1 : 2, s);        // tile variants: winners of results/attn_tuning.csv
+  launch_flash(p, D, causal, kFlashAuto, s);
 }

@@ -1,5 +1,5 @@
 // attn_main.cu — correctness + benchmark driver for the fused attention kernel.
-//   ./attn --impl flash|unfused --b 2 --h 16 --s 4096 --d 64 [--causal] [--variant 0..3] [--check] [--reps 20]
+//   ./attn --impl flash|unfused --b 2 --h 16 --s 4096 --d 64 [--causal] [--variant 0..3, default: tuned winner] [--check] [--reps 20]
 // Prints one "RESULT ..." line. --check compares against (a) an independent double-precision CPU recomputation of
 // sampled output rows (uses the FP16-rounded inputs) and (b) the unfused cuBLAS pipeline over the whole tensor.
 #include <cstring>
@@ -10,7 +10,7 @@
 #include "common.cuh"
 
 int main(int argc, char** argv) {
-  int B = 2, H = 16, S = 2048, D = 64, reps = 20, warmup = 5, variant = 0;
+  int B = 2, H = 16, S = 2048, D = 64, reps = 20, warmup = 5, variant = kFlashAuto;
   bool causal = false, check = false;
   std::string impl = "flash";
   float qk_scale = 3.f;                       // |q|,|k| ~ U(-3,3): logits std ~3 -> peaked softmax (a real test)
@@ -25,6 +25,7 @@ int main(int argc, char** argv) {
     else { fprintf(stderr, "unknown arg %s\n", argv[i]); return 2; }
   }
   const bool unfused = impl == "unfused";
+  if (variant == kFlashAuto) variant = flash_auto_variant(causal);
   if (unfused && S % 8) { printf("RESULT impl=%s status=SKIP (unfused needs S%%8==0)\n", impl.c_str()); return 0; }
   const size_t n = (size_t)B * H * S * D;
   const double flops = 4.0 * B * H * (double)S * S * D * (causal ? 0.5 : 1.0);

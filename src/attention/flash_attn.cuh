@@ -242,17 +242,22 @@ inline void launch_flash_t(const AttnParams& p, cudaStream_t s) {
   kern<<<grid, BM * 2, smem, s>>>(p);
 }
 
-// Variants (tile choices explored in results/attn_tuning.csv):  0 = BM64/BN64, 1 = BM64/BN32, 2 = BM128/BN64,
-// 3 = BM128/BN32.  Default variant is the measured winner per head dim (see README).
-inline void launch_flash(const AttnParams& p, int D, bool causal, int variant, cudaStream_t s = 0) {
+// Tile variants (explored in results/attn_tuning.csv): 0 = BM64/BN64, 1 = BM64/BN32, 2 = BM128/BN64, 3 = BM128/BN32.
+// kFlashAuto picks the measured winner: BM64/BN32 for causal, BM128/BN64 for full attention (both head dims).
+constexpr int kFlashAuto = -1;
+inline int flash_auto_variant(bool causal) { return causal ? 1 : 2; }
+inline void launch_flash(const AttnParams& p, int D, bool causal, int variant = kFlashAuto, cudaStream_t s = 0) {
+  if (variant == kFlashAuto) variant = flash_auto_variant(causal);
 #define FA_CASE(DD, BMv, BNv)                                                      \
   (causal ? launch_flash_t<DD, BMv, BNv, true>(p, s) : launch_flash_t<DD, BMv, BNv, false>(p, s))
   if (D == 64) {
-    switch (variant) { case 1: FA_CASE(64, 64, 32); break; case 2: FA_CASE(64, 128, 64); break;
-                       case 3: FA_CASE(64, 128, 32); break; default: FA_CASE(64, 64, 64); }
+    switch (variant) { case 0: FA_CASE(64, 64, 64); break; case 1: FA_CASE(64, 64, 32); break;
+                       case 2: FA_CASE(64, 128, 64); break; case 3: FA_CASE(64, 128, 32); break;
+                       default: fprintf(stderr, "flash_attn: unknown variant %d\n", variant); exit(2); }
   } else if (D == 128) {
-    switch (variant) { case 1: FA_CASE(128, 64, 32); break; case 2: FA_CASE(128, 128, 64); break;
-                       case 3: FA_CASE(128, 128, 32); break; default: FA_CASE(128, 64, 64); }
+    switch (variant) { case 0: FA_CASE(128, 64, 64); break; case 1: FA_CASE(128, 64, 32); break;
+                       case 2: FA_CASE(128, 128, 64); break; case 3: FA_CASE(128, 128, 32); break;
+                       default: fprintf(stderr, "flash_attn: unknown variant %d\n", variant); exit(2); }
   } else { fprintf(stderr, "flash_attn: head dim %d unsupported (64 or 128)\n", D); exit(2); }
 #undef FA_CASE
   CUDA_CHECK(cudaGetLastError());
