@@ -60,3 +60,7 @@ target_link_libraries(layer PRIVATE CUDA::cublas)
 add_executable(gemm_fp8 src/fp8_main.cu)
 target_include_directories(gemm_fp8 PRIVATE include src)
 target_link_libraries(gemm_fp8 PRIVATE CUDA::cublas)
+
+# Decode attention over a paged KV cache (GQA, flash-decoding split-K) — memory-bound
+add_executable(decode src/decode_main.cu)
+target_include_directories(decode PRIVATE include src)
