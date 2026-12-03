@@ -1,0 +1,6 @@
+rank,stream,op,chunk,start_ms,end_ms
+0,compute,gemm1_gelu,-1,0,12.2945
+0,compute,gemm2,0,12.2970,17.7344
+0,comm,allreduce,0,17.7418,17.7443
+0,compute,gemm2,1,17.7364,23.1730
+0,comm,allreduce,1,23.1759,23.1780

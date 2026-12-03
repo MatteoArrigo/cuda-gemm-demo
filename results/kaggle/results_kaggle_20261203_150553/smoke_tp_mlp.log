@@ -1,0 +1,9 @@
+INFO nccl=2.32.3 ngpus=2 devices=[0:Tesla T4 sm_75; 1:Tesla T4 sm_75] p2p=[0->1=1 1->0=1 ] M=256 H=1024 F=4096
+INFO stream priority range: least=0 greatest=-5 (overlap_hp uses -5)
+CHECK status=PASS rel_err_vs_single_gpu=4.973e-04 rel_err_vs_fp64_cpu=5.065e-04
+INFO order=single0,tp1,serial2,overlap2,overlap_hp2 rounds=2 warmup_rounds=1 (each round runs every configuration once, in this order)
+RESULT mode=single ngpus=1 M=256 H=1024 F=4096 chunks=1 total_ms=0.325 tflops=13.20
+RESULT mode=tp ngpus=2 M=256 H=1024 F=4096 chunks=1 total_ms=0.413 gemm1_gelu_ms=0.113 gemm2_ms=0.096 allreduce_ms=0.194 gemm1_gelu_min_ms=0.109 gemm2_min_ms=0.095 allreduce_min_ms=0.175 allreduce_bytes=524288 tflops=10.40 vs_single_paired=0.7895 vs_serial_paired=0.0000
+RESULT mode=serial ngpus=2 M=256 H=1024 F=4096 chunks=2 total_ms=0.542 gemm1_gelu_ms=0.113 gemm2_ms=0.127 allreduce_ms=0.277 gemm1_gelu_min_ms=0.111 gemm2_min_ms=0.126 allreduce_min_ms=0.273 allreduce_bytes=524288 tflops=7.92 vs_single_paired=0.6106 vs_serial_paired=0.0000
+RESULT mode=overlap ngpus=2 M=256 H=1024 F=4096 chunks=2 total_ms=0.498 gemm1_gelu_ms=0.120 gemm2_ms=0.135 allreduce_ms=0.306 gemm1_gelu_min_ms=0.111 gemm2_min_ms=0.133 allreduce_min_ms=0.288 allreduce_bytes=524288 tflops=8.62 vs_single_paired=0.6579 vs_serial_paired=1.0963
+RESULT mode=overlap_hp ngpus=2 M=256 H=1024 F=4096 chunks=2 total_ms=0.520 gemm1_gelu_ms=0.111 gemm2_ms=0.135 allreduce_ms=0.330 gemm1_gelu_min_ms=0.110 gemm2_min_ms=0.135 allreduce_min_ms=0.315 allreduce_bytes=524288 tflops=8.27 vs_single_paired=0.6428 vs_serial_paired=1.0527

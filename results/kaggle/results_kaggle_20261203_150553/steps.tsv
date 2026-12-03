@@ -1,0 +1,24 @@
+step	status	seconds	start_local
+env	OK	7	2026/12/03 15:05:53
+prep	OK	1	2026/12/03 15:06:00
+build	OK	11	2026/12/03 15:06:01
+smoke_allreduce	OK	2	2026/12/03 15:06:12
+smoke_tp_mlp	OK	7	2026/12/03 15:06:14
+allreduce_n2	OK	15	2026/12/03 15:06:21
+allreduce_n1	OK	1	2026/12/03 15:06:36
+allreduce_proto_LL_n2	OK	14	2026/12/03 15:06:37
+allreduce_proto_LL128_n2	OK	14	2026/12/03 15:06:51
+allreduce_proto_Simple_n2	OK	8	2026/12/03 15:07:05
+allreduce_tuning_n2	OK	1	2026/12/03 15:07:13
+nccl_tests_build	OK	112	2026/12/03 15:07:14
+nccl_tests_allreduce_half	OK	17	2026/12/03 15:09:06
+nccl_tests_allreduce_float	OK	17	2026/12/03 15:09:23
+tp_mlp_n1_M512_H4096_F16384	OK	70	2026/12/03 15:09:40
+tp_mlp_n2_M512_H4096_F16384	OK	69	2026/12/03 15:10:50
+tp_mlp_n1_M2048_H4096_F16384	OK	72	2026/12/03 15:11:59
+tp_mlp_n2_M2048_H4096_F16384	OK	71	2026/12/03 15:13:11
+tp_mlp_n1_M8192_H4096_F16384	OK	86	2026/12/03 15:14:22
+tp_mlp_n2_M8192_H4096_F16384	OK	79	2026/12/03 15:15:48
+tp_mlp_n1_M4096_H8192_F28672	OK	280	2026/12/03 15:17:07
+tp_mlp_n2_M4096_H8192_F28672	OK	265	2026/12/03 15:21:47
+nsys	OK	9	2026/12/03 15:26:12

@@ -1,0 +1,19 @@
+INFO nccl=2.32.3 ngpus=1 devices=[0:Tesla T4 sm_75] p2p=[n/a(1 GPU)]
+RESULT op=allreduce dtype=half ngpus=1 bytes=4096 count=2048 time_us=3.52 algbw_GBps=1.165 busbw_GBps=0.000 errors=0 status=PASS iters=20
+RESULT op=allreduce dtype=half ngpus=1 bytes=8192 count=4096 time_us=3.48 algbw_GBps=2.353 busbw_GBps=0.000 errors=0 status=PASS iters=20
+RESULT op=allreduce dtype=half ngpus=1 bytes=16384 count=8192 time_us=3.38 algbw_GBps=4.848 busbw_GBps=0.000 errors=0 status=PASS iters=20
+RESULT op=allreduce dtype=half ngpus=1 bytes=32768 count=16384 time_us=3.41 algbw_GBps=9.602 busbw_GBps=0.000 errors=0 status=PASS iters=20
+RESULT op=allreduce dtype=half ngpus=1 bytes=65536 count=32768 time_us=3.38 algbw_GBps=19.394 busbw_GBps=0.000 errors=0 status=PASS iters=20
+RESULT op=allreduce dtype=half ngpus=1 bytes=131072 count=65536 time_us=3.69 algbw_GBps=35.556 busbw_GBps=0.000 errors=0 status=PASS iters=20
+RESULT op=allreduce dtype=half ngpus=1 bytes=262144 count=131072 time_us=3.30 algbw_GBps=79.495 busbw_GBps=0.000 errors=0 status=PASS iters=20
+RESULT op=allreduce dtype=half ngpus=1 bytes=524288 count=262144 time_us=3.42 algbw_GBps=153.336 busbw_GBps=0.000 errors=0 status=PASS iters=20
+RESULT op=allreduce dtype=half ngpus=1 bytes=1048576 count=524288 time_us=3.40 algbw_GBps=308.405 busbw_GBps=0.000 errors=0 status=PASS iters=20
+RESULT op=allreduce dtype=half ngpus=1 bytes=2097152 count=1048576 time_us=4.81 algbw_GBps=435.600 busbw_GBps=0.000 errors=0 status=PASS iters=20
+RESULT op=allreduce dtype=half ngpus=1 bytes=4194304 count=2097152 time_us=38.20 algbw_GBps=109.812 busbw_GBps=0.000 errors=0 status=PASS iters=20
+RESULT op=allreduce dtype=half ngpus=1 bytes=8388608 count=4194304 time_us=73.73 algbw_GBps=113.778 busbw_GBps=0.000 errors=0 status=PASS iters=20
+RESULT op=allreduce dtype=half ngpus=1 bytes=16777216 count=8388608 time_us=144.96 algbw_GBps=115.737 busbw_GBps=0.000 errors=0 status=PASS iters=20
+RESULT op=allreduce dtype=half ngpus=1 bytes=33554432 count=16777216 time_us=287.96 algbw_GBps=116.525 busbw_GBps=0.000 errors=0 status=PASS iters=20
+RESULT op=allreduce dtype=half ngpus=1 bytes=67108864 count=33554432 time_us=574.74 algbw_GBps=116.764 busbw_GBps=0.000 errors=0 status=PASS iters=20
+RESULT op=allreduce dtype=half ngpus=1 bytes=134217728 count=67108864 time_us=1148.40 algbw_GBps=116.873 busbw_GBps=0.000 errors=0 status=PASS iters=20
+RESULT op=allreduce dtype=half ngpus=1 bytes=268435456 count=134217728 time_us=2294.19 algbw_GBps=117.007 busbw_GBps=0.000 errors=0 status=PASS iters=20
+RESULT op=allreduce dtype=half ngpus=1 bytes=536870912 count=268435456 time_us=4587.10 algbw_GBps=117.039 busbw_GBps=0.000 errors=0 status=PASS iters=20
