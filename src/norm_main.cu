@@ -5,7 +5,11 @@
 //   * the per-token scale must match the FP64 one to 1e-5 relative;
 //   * every FP8 code must be the correctly rounded value of y_ref / scale_ref: max error <= 0.5 ulp (+0.05 ulp slack for
 //     FP32 vs FP64 arithmetic), measured in units of the E4M3 ulp at that magnitude ("fp8_ulp_err").
-//     For the unfused path the reference rounds y to FP16 first, exactly like its stored intermediate.
+//     For the unfused path, y is stored in FP16 between kernels: its FP16 y is read back and checked to be the correctly
+//     rounded FP64 y (<= 0.52 FP16 ulp: 0.5 + FP32-vs-FP64 slack, "y16_ulp_err"), and the scale and FP8 codes are then
+//     checked against that FP16 y. (Rounding the FP64 y to FP16 in the reference instead is wrong: when y lies next to an
+//     FP16 rounding boundary, FP32 and FP64 round to neighbouring FP16 values, and if that element is the token's max the
+//     scale differs by one FP16 ulp, 2^-11..2^-10 relative. It showed up as a false FAIL at T = 16384.)
 // quant_err = max|dequantised y - y_ref| / max|y_ref|: the FP8 format's error, reported separately, never gated.
 // Bandwidth: own_bytes = what this implementation moves (fused 7H, unfused 13H per token); gbps = own_bytes / time.
 #include <cuda_fp8.h>
@@ -15,6 +19,11 @@
 #include "common.cuh"
 #include "norm/fused_norm.cuh"
 
+static double fp16_ulp(double a) {                    // spacing of FP16 values around |a| (10 mantissa bits, min exp -14)
+  a = std::fabs(a);
+  int e = a > 0 ? (int)std::floor(std::log2(a)) : -14;
+  return std::ldexp(1.0, std::max(e, -14) - 10);
+}
 static double e4m3_ulp(double a) {                    // spacing of E4M3 values around |a| (3 mantissa bits, min exp -6)
   a = std::fabs(a);
   int e = a > 0 ? (int)std::floor(std::log2(a)) : -6;
@@ -59,7 +68,7 @@ int main(int argc, char** argv) {
     else launch_unfused_norm(dx, dr, dg, dh, dyt, dy, ds, T, H, eps, prop.multiProcessorCount);
   };
 
-  const char* status = "NOCHECK"; double h_err = -1, s_err = -1, ulp_err = -1, qerr = -1;
+  const char* status = "NOCHECK"; double h_err = -1, s_err = -1, ulp_err = -1, qerr = -1, y16_err = -1;
   if (check) {
     CUDA_CHECK(cudaMemset(dh, 0xff, n * 2)); CUDA_CHECK(cudaMemset(dy, 0xff, n)); CUDA_CHECK(cudaMemset(ds, 0xff, T * 4));
     run(); CUDA_CHECK(cudaDeviceSynchronize());
@@ -67,7 +76,9 @@ int main(int argc, char** argv) {
     CUDA_CHECK(cudaMemcpy(gh.data(), dh, n * 2, cudaMemcpyDeviceToHost));
     CUDA_CHECK(cudaMemcpy(gy.data(), dy, n, cudaMemcpyDeviceToHost));
     CUDA_CHECK(cudaMemcpy(gs.data(), ds, T * 4, cudaMemcpyDeviceToHost));
-    h_err = 0; s_err = 0; ulp_err = 0; double qe = 0, qm = 0;
+    std::vector<__half> gyt;
+    if (!fused) { gyt.resize(n); CUDA_CHECK(cudaMemcpy(gyt.data(), dyt, n * 2, cudaMemcpyDeviceToHost)); }
+    h_err = 0; s_err = 0; ulp_err = 0; y16_err = fused ? -1 : 0; double qe = 0, qm = 0;
     std::vector<double> y(H);
     for (int t = 0; t < T; ++t) {
       double ss = 0;
@@ -81,7 +92,11 @@ int main(int argc, char** argv) {
       double amax = 0;
       for (int k = 0; k < H; ++k) {
         y[k] = y[k] * rstd * (double)__half2float(g16[k]);
-        if (!fused) y[k] = (double)__half2float(__float2half((float)y[k]));   // the unfused path stores y in FP16
+        if (!fused) {                                   // the unfused path stores y in FP16: check it, then use it
+          const double g = __half2float(gyt[(size_t)t * H + k]);
+          track_max(y16_err, std::fabs(g - y[k]) / fp16_ulp(y[k]));
+          y[k] = g;
+        }
         amax = std::max(amax, std::fabs(y[k]));
       }
       const double sc = amax > 0 ? amax / 448.0 : 1.0;
@@ -95,7 +110,7 @@ int main(int argc, char** argv) {
       }
     }
     qerr = qe / qm;
-    status = (h_err == 0 && s_err <= 1e-5 && ulp_err <= 0.55) ? "PASS" : "FAIL";
+    status = (h_err == 0 && s_err <= 1e-5 && ulp_err <= 0.55 && (fused || y16_err <= 0.52)) ? "PASS" : "FAIL";
   }
 
   const size_t flush_bytes = std::max<size_t>(4 * (size_t)prop.l2CacheSize, 64u << 20);
@@ -110,9 +125,9 @@ int main(int argc, char** argv) {
   const double med = median(ms), mn = *std::min_element(ms.begin(), ms.end());
   const double fused_bytes = 7.0 * n + 4.0 * T + 2.0 * H;
   const double own = fused ? fused_bytes : 13.0 * n + 4.0 * T + 4.0 * H;
-  printf("RESULT impl=%s T=%d H=%d status=%s h_err=%.3e scale_rel_err=%.3e fp8_ulp_err=%.3f quant_err=%.3e median_ms=%.4f "
-         "min_ms=%.4f own_bytes=%.0f min_bytes=%.0f gbps=%.1f reps=%d flush=%d\n",
-         impl.c_str(), T, H, status, h_err, s_err, ulp_err, qerr, med, mn, own, fused_bytes, own / (med * 1e-3) / 1e9, reps,
+  printf("RESULT impl=%s T=%d H=%d status=%s h_err=%.3e scale_rel_err=%.3e fp8_ulp_err=%.3f y16_ulp_err=%.3f quant_err=%.3e "
+         "median_ms=%.4f min_ms=%.4f own_bytes=%.0f min_bytes=%.0f gbps=%.1f reps=%d flush=%d\n",
+         impl.c_str(), T, H, status, h_err, s_err, ulp_err, y16_err, qerr, med, mn, own, fused_bytes, own / (med * 1e-3) / 1e9, reps,
          (int)flush);
   return strcmp(status, "FAIL") ? 0 : 1;
 }
