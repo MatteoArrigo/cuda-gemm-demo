@@ -5,7 +5,7 @@
 
 * extracts the raw logs into  results/kaggle/<results_kaggle_...>/   (kept as the record of what was run)
 * writes / overwrites
-    results/kaggle_allreduce.csv : source (ours | nccl-tests), dtype, ngpus, bytes, time_us, algbw_GBps, busbw_GBps, status
+    results/kaggle_allreduce.csv : source (ours | ours_proto_<LL|LL128|Simple> | nccl-tests), dtype, ngpus, bytes, time_us, algbw_GBps, busbw_GBps, status
     results/kaggle_tp_mlp.csv    : one row per tp_mlp RESULT line (+ the run's CHECK status and errors)
     results/kaggle_env.txt       : GPU names, topology, driver / CUDA / NCCL versions, transport NCCL picked
 * copies the cudaEvent timelines (timeline_*.csv) to results/kaggle/ and the nsys report if present.
@@ -20,12 +20,12 @@ def kv(line):
     return dict(KV.findall(line))
 
 
-def parse_ours(path):
+def parse_ours(path, source="ours"):
     rows = []
     for line in open(path, errors="replace"):
         if line.startswith("RESULT op=allreduce"):
             d = kv(line)
-            rows.append(dict(source="ours", dtype=d["dtype"], ngpus=int(d["ngpus"]), bytes=int(d["bytes"]),
+            rows.append(dict(source=source, dtype=d["dtype"], ngpus=int(d["ngpus"]), bytes=int(d["bytes"]),
                              time_us=float(d["time_us"]), algbw_GBps=float(d["algbw_GBps"]),
                              busbw_GBps=float(d["busbw_GBps"]), status=d["status"]))
     return rows
@@ -90,6 +90,8 @@ def main():
 
     ar = []
     for p in sorted(glob.glob(f"{d}/allreduce_n*.log")): ar += parse_ours(p)
+    for p in sorted(glob.glob(f"{d}/allreduce_proto_*_n*.log")):          # NCCL_PROTO pinned: source ours_proto_<P>
+        ar += parse_ours(p, "ours_proto_" + re.search(r"allreduce_proto_(\w+?)_n\d+", p).group(1))
     for dt in ("half", "float"):
         p = f"{d}/nccl_tests_allreduce_{dt}.log"
         if os.path.exists(p): ar += parse_nccl_tests(p, dt)
