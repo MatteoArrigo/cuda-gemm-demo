@@ -186,26 +186,36 @@ int main(int argc, char** argv) {
     if (M % C || (M / C) % 8) continue;
     for (int ov = 0; ov < 2; ++ov) {
       if (C == 1 && ov) continue;                                           // nothing to overlap with one chunk
-      std::vector<double> tt, t1, t2, tar;
+      std::vector<double> tt, t1, t2, tar, t1n, t2n, tarn;
       for (int i = 0; i < warmup + iters; ++i) {
         tp(C, ov); sync_all();
         if (i < warmup) continue;
-        double tot = 0, g1 = 0, g2 = 0, ar = 0;
+        double tot = 0, g1 = 0, g2 = 0, ar = 0, g1n = 1e30, g2n = 1e30, arn = 1e30;
         for (int r = 0; r < p; ++r) {
           Rank& k = R[r];
           tot = std::max(tot, el(k.ev[0], k.ev[2])); g1 = std::max(g1, el(k.ev[0], k.ev[1]));
           double gs = 0, as = 0;
           for (int c = 0; c < C; ++c) { gs += el(k.ev[4 + 4 * c], k.ev[5 + 4 * c]); as += el(k.ev[6 + 4 * c], k.ev[7 + 4 * c]); }
           g2 = std::max(g2, gs); ar = std::max(ar, as);
+          g1n = std::min(g1n, el(k.ev[0], k.ev[1])); g2n = std::min(g2n, gs); arn = std::min(arn, as);
         }
         tt.push_back(tot); t1.push_back(g1); t2.push_back(g2); tar.push_back(ar);
+        t1n.push_back(g1n); t2n.push_back(g2n); tarn.push_back(arn);
       }
       const double T = med(tt);
-      // allreduce_ms = sum of per-chunk all-reduce spans: in overlap mode a span includes time spent waiting behind
-      // concurrent GEMM work on the SMs, so it is an upper bound of the communication cost there.
+      // Component columns, each the median over iterations of a per-iteration max (or min) over ranks:
+      //   gemm1_gelu_ms / gemm2_ms     : the slower rank;  *_min_ms: the faster rank (shows GPU-speed asymmetry)
+      //   allreduce_ms                 : sum of per-chunk all-reduce spans, max over ranks. A span starts when that rank
+      //                                  reaches the collective, so the rank that arrives first also counts the time it
+      //                                  waits for the other one: this is NOT the transfer time, and the columns do not
+      //                                  add up to total_ms (Kaggle 2x T4 run, docs/multi_gpu.md).
+      //   allreduce_min_ms             : the same, min over ranks: the last rank to arrive waits least, so this is the
+      //                                  closer measure of the communication itself (in overlap mode it still includes
+      //                                  slowdown from sharing the SMs with the GEMM).
       printf("RESULT mode=%s ngpus=%d M=%d H=%d F=%d chunks=%d total_ms=%.3f gemm1_gelu_ms=%.3f gemm2_ms=%.3f allreduce_ms=%.3f "
-             "allreduce_bytes=%zu tflops=%.2f\n", C == 1 ? "tp" : (ov ? "overlap" : "serial"), p, M, H, F, C, T, med(t1), med(t2),
-             med(tar), (size_t)M * H * 2, flops / (T * 1e-3) / 1e12);
+             "gemm1_gelu_min_ms=%.3f gemm2_min_ms=%.3f allreduce_min_ms=%.3f allreduce_bytes=%zu tflops=%.2f\n",
+             C == 1 ? "tp" : (ov ? "overlap" : "serial"), p, M, H, F, C, T, med(t1), med(t2), med(tar), med(t1n), med(t2n),
+             med(tarn), (size_t)M * H * 2, flops / (T * 1e-3) / 1e12);
       fflush(stdout);
       if (ov && T < best_ms) { best_ms = T; best_c = C; }
     }

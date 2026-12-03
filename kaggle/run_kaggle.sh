@@ -18,11 +18,12 @@ BUILD="${BUILD:-/tmp/cuda_gemm_build_sm75}"
 QUICK="${QUICK:-0}"
 mkdir -p "$OUT"
 export REPO WORK OUT BUILD QUICK
-STEPS="$OUT/steps.tsv"; printf "step\tstatus\tseconds\n" > "$STEPS"
+STEPS="$OUT/steps.tsv"; printf "step\tstatus\tseconds\tstart_utc\n" > "$STEPS"
 
 pack() {
   local rc=$?
   echo "== packing results (exit code $rc)"
+  [ -n "${CLOCKS_PID:-}" ] && kill "$CLOCKS_PID" 2>/dev/null
   cp -f "$0" "$OUT/run_kaggle.sh.copy" 2>/dev/null
   (cd "$REPO" && git rev-parse HEAD > "$OUT/git_commit.txt" 2>/dev/null; git status --short > "$OUT/git_status.txt" 2>/dev/null)
   tar -czf "$WORK/results_kaggle_$STAMP.tar.gz" -C "$WORK" "results_kaggle_$STAMP" \
@@ -35,7 +36,7 @@ trap 'echo "== interrupted"; exit 130' INT TERM
 step() {
   local name="$1" tmo="$2"; shift 2
   echo "== [$name] $*"
-  local t0=$SECONDS
+  local t0=$SECONDS ts; ts="$(date -u +%Y/%m/%d\ %H:%M:%S)"
   if declare -F "$1" >/dev/null; then   # a shell function: `timeout` needs a process, so run it in a child bash
     timeout --signal=INT --kill-after=30 "$tmo" bash -c "$(declare -f "$1"); $(printf '%q ' "$@")" > "$OUT/$name.log" 2>&1
   else
@@ -43,7 +44,7 @@ step() {
   fi
   local rc=$?
   local st=OK; [ $rc -eq 124 ] && st=TIMEOUT; [ $rc -ne 0 ] && [ $rc -ne 124 ] && st="FAIL($rc)"
-  printf "%s\t%s\t%d\n" "$name" "$st" $((SECONDS - t0)) >> "$STEPS"
+  printf "%s\t%s\t%d\t%s\n" "$name" "$st" $((SECONDS - t0)) "$ts" >> "$STEPS"
   echo "   -> $st in $((SECONDS - t0)) s   (tail of $name.log:)"; tail -n 4 "$OUT/$name.log" | sed 's/^/      /'
   return $rc
 }
@@ -65,6 +66,13 @@ env_info() {
   echo "### memory"; free -g
 }
 step env 120 env_info
+
+# SM clock, temperature, power and active throttle reasons of every GPU, every 500 ms, for the whole run. The first
+# 2x T4 run showed the two GPUs running the same GEMM up to 1.5x apart, with the gap changing over time, and recorded
+# nothing that could say why. Rows are matched to steps by timestamp (steps.tsv has each step's duration).
+nvidia-smi --query-gpu=timestamp,index,clocks.sm,clocks.mem,temperature.gpu,power.draw,clocks_throttle_reasons.active \
+  --format=csv -lms 500 > "$OUT/gpu_clocks.csv" 2>&1 &
+CLOCKS_PID=$!
 
 # ---------------------------------------------------------------- 2. toolchain: cmake >= 3.24, NCCL headers + lib
 export PATH="/usr/local/cuda/bin:$PATH"
