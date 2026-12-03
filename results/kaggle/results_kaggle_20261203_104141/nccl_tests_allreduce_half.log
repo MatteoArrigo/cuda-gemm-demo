@@ -1,0 +1,35 @@
+# nccl-tests version 2.22.0 (826b3e6) nccl-headers=23203 nccl-library=23203
+# Collective test starting: all_reduce_perf
+# nThread 1 nGpus 2 minBytes 4096 maxBytes 536870912 step: 2(factor) warmup iters: 5 iters: 20 agg iters: 1 validation: 1 graph: 0 unalign: 0
+#
+# Using devices
+#  Rank  0 Group  0 Pid   1178 on 50e8397362cf device  0 [0000:00:04] Tesla T4
+#  Rank  1 Group  0 Pid   1178 on 50e8397362cf device  1 [0000:00:05] Tesla T4
+#
+#                                                              out-of-place                       in-place
+#       size         count      type   redop    root     time   algbw   busbw  #wrong     time   algbw   busbw  #wrong
+#        (B)    (elements)                               (us)  (GB/s)  (GB/s)             (us)  (GB/s)  (GB/s)        
+        4096          2048      half     sum      -1    21.72    0.19    0.19       0    21.10    0.19    0.19       0
+        8192          4096      half     sum      -1    24.01    0.34    0.34       0    24.82    0.33    0.33       0
+       16384          8192      half     sum      -1    27.10    0.60    0.60       0    27.05    0.61    0.61       0
+       32768         16384      half     sum      -1    35.35    0.93    0.93       0    34.68    0.94    0.94       0
+       65536         32768      half     sum      -1    49.25    1.33    1.33       0    48.68    1.35    1.35       0
+      131072         65536      half     sum      -1    90.00    1.46    1.46       0    88.42    1.48    1.48       0
+      262144        131072      half     sum      -1   113.24    2.31    2.31       0    92.72    2.83    2.83       0
+      524288        262144      half     sum      -1   127.09    4.13    4.13       0   126.00    4.16    4.16       0
+     1048576        524288      half     sum      -1   199.62    5.25    5.25       0   200.48    5.23    5.23       0
+     2097152       1048576      half     sum      -1   343.97    6.10    6.10       0   326.42    6.42    6.42       0
+     4194304       2097152      half     sum      -1   605.57    6.93    6.93       0   605.08    6.93    6.93       0
+     8388608       4194304      half     sum      -1  1161.27    7.22    7.22       0  1151.92    7.28    7.28       0
+    16777216       8388608      half     sum      -1  2284.48    7.34    7.34       0  2282.94    7.35    7.35       0
+    33554432      16777216      half     sum      -1  4548.89    7.38    7.38       0  4543.29    7.39    7.39       0
+    67108864      33554432      half     sum      -1  9087.73    7.38    7.38       0  9062.92    7.40    7.40       0
+   134217728      67108864      half     sum      -1  18117.1    7.41    7.41       0  18076.4    7.43    7.43       0
+   268435456     134217728      half     sum      -1  36171.0    7.42    7.42       0  36130.9    7.43    7.43       0
+   536870912     268435456      half     sum      -1  72326.6    7.42    7.42       0  72268.2    7.43    7.43       0
+# Out of bounds values : 0 OK
+# Avg bus bandwidth    : 4.53692 
+#
+# Collective test concluded: all_reduce_perf
+#
+

@@ -1,0 +1,13 @@
+INFO nccl=2.32.3 ngpus=2 devices=[0:Tesla T4 sm_75; 1:Tesla T4 sm_75] p2p=[0->1=0 1->0=0 ] M=512 H=4096 F=16384
+CHECK status=PASS rel_err_vs_single_gpu=9.141e-04 rel_err_vs_fp64_cpu=7.725e-04
+RESULT mode=single ngpus=1 M=512 H=4096 F=16384 chunks=1 total_ms=7.006 tflops=19.62
+RESULT mode=tp ngpus=2 M=512 H=4096 F=16384 chunks=1 total_ms=4.339 gemm1_gelu_ms=1.987 gemm2_ms=1.723 allreduce_ms=0.621 allreduce_bytes=4194304 tflops=31.67
+RESULT mode=serial ngpus=2 M=512 H=4096 F=16384 chunks=2 total_ms=4.694 gemm1_gelu_ms=1.985 gemm2_ms=1.997 allreduce_ms=0.699 allreduce_bytes=4194304 tflops=29.28
+RESULT mode=overlap ngpus=2 M=512 H=4096 F=16384 chunks=2 total_ms=4.355 gemm1_gelu_ms=1.985 gemm2_ms=2.009 allreduce_ms=0.711 allreduce_bytes=4194304 tflops=31.56
+RESULT mode=serial ngpus=2 M=512 H=4096 F=16384 chunks=4 total_ms=5.057 gemm1_gelu_ms=1.981 gemm2_ms=2.221 allreduce_ms=2.011 allreduce_bytes=4194304 tflops=27.18
+RESULT mode=overlap ngpus=2 M=512 H=4096 F=16384 chunks=4 total_ms=4.237 gemm1_gelu_ms=1.980 gemm2_ms=2.047 allreduce_ms=2.752 allreduce_bytes=4194304 tflops=32.44
+RESULT mode=serial ngpus=2 M=512 H=4096 F=16384 chunks=8 total_ms=4.873 gemm1_gelu_ms=1.566 gemm2_ms=2.239 allreduce_ms=1.539 allreduce_bytes=4194304 tflops=28.20
+RESULT mode=overlap ngpus=2 M=512 H=4096 F=16384 chunks=8 total_ms=3.840 gemm1_gelu_ms=1.389 gemm2_ms=2.289 allreduce_ms=2.226 allreduce_bytes=4194304 tflops=35.79
+RESULT mode=serial ngpus=2 M=512 H=4096 F=16384 chunks=16 total_ms=7.360 gemm1_gelu_ms=1.414 gemm2_ms=4.304 allreduce_ms=1.571 allreduce_bytes=4194304 tflops=18.67
+RESULT mode=overlap ngpus=2 M=512 H=4096 F=16384 chunks=16 total_ms=6.020 gemm1_gelu_ms=1.411 gemm2_ms=4.449 allreduce_ms=3.356 allreduce_bytes=4194304 tflops=22.83
+INFO timeline (chunks=8) -> /kaggle/working/results_kaggle_20261203_104141/timeline_n2_M512_H4096_F16384.csv

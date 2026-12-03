@@ -1,0 +1,16 @@
+/usr/local/bin/nsys
+NVIDIA Nsight Systems version 2025.3.1.0
+INFO nccl=2.32.3 ngpus=2 devices=[0:Tesla T4 sm_75; 1:Tesla T4 sm_75] p2p=[0->1=0 1->0=0 ] M=2048 H=4096 F=16384
+CHECK status=NOCHECK rel_err_vs_single_gpu=-1.000e+00 rel_err_vs_fp64_cpu=-1.000e+00
+RESULT mode=single ngpus=1 M=2048 H=4096 F=16384 chunks=1 total_ms=29.845 tflops=18.42
+RESULT mode=tp ngpus=2 M=2048 H=4096 F=16384 chunks=1 total_ms=15.721 gemm1_gelu_ms=7.039 gemm2_ms=6.424 allreduce_ms=6.576 allreduce_bytes=16777216 tflops=34.97
+RESULT mode=serial ngpus=2 M=2048 H=4096 F=16384 chunks=4 total_ms=15.567 gemm1_gelu_ms=6.728 gemm2_ms=6.410 allreduce_ms=6.063 allreduce_bytes=16777216 tflops=35.32
+RESULT mode=overlap ngpus=2 M=2048 H=4096 F=16384 chunks=4 total_ms=15.339 gemm1_gelu_ms=7.057 gemm2_ms=7.142 allreduce_ms=7.045 allreduce_bytes=16777216 tflops=35.84
+Collecting data...
+Generating '/tmp/nsys-report-d8a6.qdstrm'
+[1/1] [0%                          ] tp_mlp_overlap.nsys-rep[1/1] [0%                          ] tp_mlp_overlap.nsys-rep[1/1] [==20%                       ] tp_mlp_overlap.nsys-rep[1/1] [========40%                 ] tp_mlp_overlap.nsys-rep[1/1] [============55%             ] tp_mlp_overlap.nsys-rep[1/1] [========================100%] tp_mlp_overlap.nsys-rep[1/1] [========================100%] tp_mlp_overlap.nsys-rep
+Generated:
+	/kaggle/working/results_kaggle_20261203_104141/tp_mlp_overlap.nsys-rep
+Generating SQLite file /kaggle/working/results_kaggle_20261203_104141/tp_mlp_overlap.sqlite from /kaggle/working/results_kaggle_20261203_104141/tp_mlp_overlap.nsys-rep
+Processing [/kaggle/working/results_kaggle_20261203_104141/tp_mlp_overlap.sqlite] with [/opt/nvidia/nsight-compute/2025.3.1/host/target-linux-x64/reports/cuda_gpu_trace.py] to [/kaggle/working/results_kaggle_20261203_104141/tp_mlp_overlap_cuda_gpu_trace.csv]... PROCESSED
+

@@ -1,0 +1,35 @@
+# nccl-tests version 2.22.0 (826b3e6) nccl-headers=23203 nccl-library=23203
+# Collective test starting: all_reduce_perf
+# nThread 1 nGpus 2 minBytes 4096 maxBytes 536870912 step: 2(factor) warmup iters: 5 iters: 20 agg iters: 1 validation: 1 graph: 0 unalign: 0
+#
+# Using devices
+#  Rank  0 Group  0 Pid   1196 on 50e8397362cf device  0 [0000:00:04] Tesla T4
+#  Rank  1 Group  0 Pid   1196 on 50e8397362cf device  1 [0000:00:05] Tesla T4
+#
+#                                                              out-of-place                       in-place
+#       size         count      type   redop    root     time   algbw   busbw  #wrong     time   algbw   busbw  #wrong
+#        (B)    (elements)                               (us)  (GB/s)  (GB/s)             (us)  (GB/s)  (GB/s)        
+        4096          1024     float     sum      -1    15.78    0.26    0.26       0    17.07    0.24    0.24       0
+        8192          2048     float     sum      -1    14.94    0.55    0.55       0    17.19    0.48    0.48       0
+       16384          4096     float     sum      -1    17.62    0.93    0.93       0    17.33    0.95    0.95       0
+       32768          8192     float     sum      -1    24.95    1.31    1.31       0    24.92    1.31    1.31       0
+       65536         16384     float     sum      -1    37.36    1.75    1.75       0    36.85    1.78    1.78       0
+      131072         32768     float     sum      -1    53.16    2.47    2.47       0    52.50    2.50    2.50       0
+      262144         65536     float     sum      -1    78.15    3.35    3.35       0    77.52    3.38    3.38       0
+      524288        131072     float     sum      -1   115.14    4.55    4.55       0   112.28    4.67    4.67       0
+     1048576        262144     float     sum      -1   183.75    5.71    5.71       0   185.15    5.66    5.66       0
+     2097152        524288     float     sum      -1   328.10    6.39    6.39       0   326.03    6.43    6.43       0
+     4194304       1048576     float     sum      -1   609.71    6.88    6.88       0   610.27    6.87    6.87       0
+     8388608       2097152     float     sum      -1  1171.75    7.16    7.16       0  1169.31    7.17    7.17       0
+    16777216       4194304     float     sum      -1  2327.35    7.21    7.21       0  2312.09    7.26    7.26       0
+    33554432       8388608     float     sum      -1  4611.67    7.28    7.28       0  4593.45    7.30    7.30       0
+    67108864      16777216     float     sum      -1  9194.52    7.30    7.30       0  9161.70    7.32    7.32       0
+   134217728      33554432     float     sum      -1  18343.2    7.32    7.32       0  18315.7    7.33    7.33       0
+   268435456      67108864     float     sum      -1  36672.5    7.32    7.32       0  36638.0    7.33    7.33       0
+   536870912     134217728     float     sum      -1  73335.9    7.32    7.32       0  73199.3    7.33    7.33       0
+# Out of bounds values : 0 OK
+# Avg bus bandwidth    : 4.73268 
+#
+# Collective test concluded: all_reduce_perf
+#
+

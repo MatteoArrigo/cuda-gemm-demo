@@ -1,0 +1,329 @@
+Start (ns),Duration (ns),CorrId,GrdX,GrdY,GrdZ,BlkX,BlkY,BlkZ,Reg/Trd,StcSMem (MB),DymSMem (MB),Bytes (MB),Throughput (MB/s),SrcMemKd,DstMemKd,Device,Ctx,GreenCtx,Strm,Name
+1565656272,1184,1930,,,,,,,,,,0.001,1027.026,Device,,Tesla T4 (1),2,,25,[CUDA memset]
+1565880043,992,1948,,,,,,,,,,0.000,40.323,Device,,Tesla T4 (1),2,,25,[CUDA memset]
+1565913674,672,1951,,,,,,,,,,0.000,11.905,Pageable,Device,Tesla T4 (1),2,,25,[CUDA memcpy Host-to-Device]
+1565926538,704,1956,,,,,,,,,,0.000,11.364,Pageable,Device,Tesla T4 (1),2,,25,[CUDA memcpy Host-to-Device]
+1566126009,1216,1969,,,,,,,,,,0.001,999.999,Device,,Tesla T4 (0),1,,22,[CUDA memset]
+1566362176,960,1980,,,,,,,,,,0.000,8.333,Device,,Tesla T4 (1),2,,25,[CUDA memset]
+1566451313,992,1990,,,,,,,,,,0.000,40.323,Device,,Tesla T4 (0),1,,22,[CUDA memset]
+1566471729,704,1994,,,,,,,,,,0.000,11.364,Pageable,Device,Tesla T4 (0),1,,22,[CUDA memcpy Host-to-Device]
+1566483377,704,1998,,,,,,,,,,0.000,11.364,Pageable,Device,Tesla T4 (0),1,,22,[CUDA memcpy Host-to-Device]
+1566627417,1056,2010,,,,,,,,,,0.001,1151.514,Device,,Tesla T4 (1),2,,25,[CUDA memset]
+1566770570,992,2021,,,,,,,,,,0.000,8.065,Device,,Tesla T4 (0),1,,22,[CUDA memset]
+1566866004,992,2033,,,,,,,,,,0.000,40.323,Device,,Tesla T4 (1),2,,25,[CUDA memset]
+1566876979,704,2036,,,,,,,,,,0.000,11.364,Pageable,Device,Tesla T4 (1),2,,25,[CUDA memcpy Host-to-Device]
+1566881843,704,2040,,,,,,,,,,0.000,11.364,Pageable,Device,Tesla T4 (1),2,,25,[CUDA memcpy Host-to-Device]
+1567021155,1056,2051,,,,,,,,,,0.001,1151.514,Device,,Tesla T4 (0),1,,22,[CUDA memset]
+1567113710,992,2061,,,,,,,,,,0.000,8.065,Device,,Tesla T4 (1),2,,25,[CUDA memset]
+1567222078,992,2066,,,,,,,,,,0.000,40.323,Device,,Tesla T4 (0),1,,22,[CUDA memset]
+1567234270,704,2069,,,,,,,,,,0.000,11.364,Pageable,Device,Tesla T4 (0),1,,22,[CUDA memcpy Host-to-Device]
+1567241470,672,2072,,,,,,,,,,0.000,11.905,Pageable,Device,Tesla T4 (0),1,,22,[CUDA memcpy Host-to-Device]
+1567393562,992,2083,,,,,,,,,,0.000,8.065,Device,,Tesla T4 (0),1,,22,[CUDA memset]
+1567951706,4384,2105,,,,,,,,,,0.024,5394.156,Device,,Tesla T4 (1),2,,25,[CUDA memset]
+1568105065,4096,2116,,,,,,,,,,0.024,5773.423,Device,,Tesla T4 (0),1,,22,[CUDA memset]
+1568174421,1024,2124,,,,,,,,,,0.000,7.812,Device,,Tesla T4 (1),2,,25,[CUDA memset]
+1568189428,672,2129,,,,,,,,,,0.000,11.905,Pageable,Device,Tesla T4 (1),2,,25,[CUDA memcpy Host-to-Device]
+1568350563,992,2134,,,,,,,,,,0.000,8.065,Device,,Tesla T4 (0),1,,22,[CUDA memset]
+1568386338,672,2137,,,,,,,,,,0.000,11.905,Pageable,Device,Tesla T4 (0),1,,22,[CUDA memcpy Host-to-Device]
+1568632298,1440,2161,,,,,,,,,,0.000,5.556,Pageable,Device,Tesla T4 (1),2,,25,[CUDA memcpy Host-to-Device]
+1568641738,672,2167,,,,,,,,,,0.000,11.905,Pageable,Device,Tesla T4 (1),2,,25,[CUDA memcpy Host-to-Device]
+1568657097,4096,2170,,,,,,,,,,0.024,5773.423,Pageable,Device,Tesla T4 (1),2,,25,[CUDA memcpy Host-to-Device]
+1568735161,1408,2185,,,,,,,,,,0.000,5.682,Pageable,Device,Tesla T4 (0),1,,22,[CUDA memcpy Host-to-Device]
+1568745657,704,2188,,,,,,,,,,0.000,11.364,Pageable,Device,Tesla T4 (0),1,,22,[CUDA memcpy Host-to-Device]
+1568763096,4384,2191,,,,,,,,,,0.024,5394.156,Pageable,Device,Tesla T4 (0),1,,22,[CUDA memcpy Host-to-Device]
+3602078157,3486889,3614,,,,,,,,,,16.777,4798.284,Pageable,Device,Tesla T4 (0),1,,7,[CUDA memcpy Host-to-Device]
+3605789937,14379771,3615,,,,,,,,,,67.109,4630.512,Pageable,Device,Tesla T4 (0),1,,7,[CUDA memcpy Host-to-Device]
+3620393766,14083843,3616,,,,,,,,,,67.109,4764.729,Pageable,Device,Tesla T4 (0),1,,7,[CUDA memcpy Host-to-Device]
+3637855695,3460590,3940,,,,,,,,,,16.777,4831.838,Pageable,Device,Tesla T4 (1),2,,15,[CUDA memcpy Host-to-Device]
+3641543768,14443754,3941,,,,,,,,,,67.109,4630.512,Pageable,Device,Tesla T4 (1),2,,15,[CUDA memcpy Host-to-Device]
+3656226525,14175377,3942,,,,,,,,,,67.109,4697.620,Pageable,Device,Tesla T4 (1),2,,15,[CUDA memcpy Host-to-Device]
+3671498610,28240228,4208,,,,,,,,,,134.218,4697.620,Pageable,Device,Tesla T4 (0),1,,7,[CUDA memcpy Host-to-Device]
+3699969488,28102151,4209,,,,,,,,,,134.218,4697.620,Pageable,Device,Tesla T4 (0),1,,7,[CUDA memcpy Host-to-Device]
+3820674718,13086331,4361,64,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+3833823864,1303743,4366,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (0),1,,28,"gelu_kernel(__half *, unsigned long)"
+3835129111,1664,4371,,,,,,,,,,0.001,615.384,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+3835132343,12925631,4375,16,16,2,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+3848166772,13085531,4392,64,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+3861253743,1306336,4395,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (0),1,,28,"gelu_kernel(__half *, unsigned long)"
+3862561775,768,4398,,,,,,,,,,0.001,1333.333,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+3862564047,13591662,4402,16,16,2,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+3876206204,14084899,4420,64,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+3890292959,1328063,4423,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (0),1,,28,"gelu_kernel(__half *, unsigned long)"
+3891622750,768,4426,,,,,,,,,,0.001,1333.333,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+3891625086,14398266,4430,16,16,2,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+3906079319,14583958,4448,64,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+3920664877,1336959,4451,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (0),1,,28,"gelu_kernel(__half *, unsigned long)"
+3922003532,768,4454,,,,,,,,,,0.001,1333.333,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+3922005868,14813073,4458,16,16,2,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+3936902874,7517894,4476,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+3944422176,652848,4479,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (0),1,,28,"gelu_kernel(__half *, unsigned long)"
+3964621288,6384649,4618,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+3971057136,637201,4621,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (1),2,,30,"gelu_kernel(__half *, unsigned long)"
+3971133385,768,4628,,,,,,,,,,0.001,1333.333,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+3971157001,6582716,4632,16,16,2,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+3971701921,1728,4644,,,,,,,,,,0.001,592.592,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+3971705153,6416840,4648,16,16,2,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4014380664,1344,4706,,,,,,,,,,0.000,113.095,Pageable,Device,Tesla T4 (0),1,,23,[CUDA memcpy Host-to-Device]
+4015000130,1440,4711,,,,,,,,,,0.000,105.555,Pageable,Device,Tesla T4 (1),2,,26,[CUDA memcpy Host-to-Device]
+4015771958,960,4716,,,,,,,,,,0.000,158.333,Pageable,Device,Tesla T4 (0),1,,23,[CUDA memcpy Host-to-Device]
+4015973067,672,4721,,,,,,,,,,0.000,226.190,Pageable,Device,Tesla T4 (1),2,,26,[CUDA memcpy Host-to-Device]
+4019922638,928,4726,,,,,,,,,,0.000,163.793,Pageable,Device,Tesla T4 (0),1,,23,[CUDA memcpy Host-to-Device]
+4020520735,1024,4731,,,,,,,,,,0.000,148.437,Pageable,Device,Tesla T4 (1),2,,26,[CUDA memcpy Host-to-Device]
+4021162704,960,4736,,,,,,,,,,0.000,158.333,Pageable,Device,Tesla T4 (0),1,,23,[CUDA memcpy Host-to-Device]
+4021364811,704,4739,,,,,,,,,,0.000,215.909,Pageable,Device,Tesla T4 (1),2,,26,[CUDA memcpy Host-to-Device]
+4022101785,2269355,4754,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,30,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4022192598,2257097,4757,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,28,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4024574364,4182841,4782,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4024612254,6382025,4792,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4028758933,599346,4785,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (0),1,,28,"gelu_kernel(__half *, unsigned long)"
+4029364710,736,4801,,,,,,,,,,0.001,1391.304,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4029366822,4207353,4805,16,16,2,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4030995591,636145,4795,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (1),2,,30,"gelu_kernel(__half *, unsigned long)"
+4031643032,768,4816,,,,,,,,,,0.001,1333.333,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4031645304,6416840,4820,16,16,2,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4033580223,6595422,4851,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,28,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4038068704,2273354,4848,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,30,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4040440694,4180954,4884,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4040479591,6383049,4894,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4044622832,602833,4887,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (0),1,,28,"gelu_kernel(__half *, unsigned long)"
+4045232257,736,4903,,,,,,,,,,0.001,1391.304,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4045234337,4204824,4907,16,16,2,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4046863952,634033,4897,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (1),2,,30,"gelu_kernel(__half *, unsigned long)"
+4047504865,768,4918,,,,,,,,,,0.001,1333.333,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4047507201,6418504,4922,16,16,2,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4049445177,6572415,4953,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,28,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4053932297,2238155,4950,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,30,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4056248178,4180026,4986,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4056280561,6383370,4996,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4060429484,604209,4989,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (0),1,,28,"gelu_kernel(__half *, unsigned long)"
+4061040189,736,5005,,,,,,,,,,0.001,1391.304,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4061042269,4211640,5009,16,16,2,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4062665307,633297,4999,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (1),2,,30,"gelu_kernel(__half *, unsigned long)"
+4063305547,736,5020,,,,,,,,,,0.001,1391.304,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4063307851,6417225,5024,16,16,2,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4065260085,6546975,5055,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,28,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4069731379,2249611,5052,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,30,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4072124268,4179002,5088,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4072201465,6382633,5098,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4076304422,598257,5091,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (0),1,,28,"gelu_kernel(__half *, unsigned long)"
+4076909271,1344,5108,,,,,,,,,,0.000,190.476,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4076911959,1115685,5111,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4078033659,3411725,5156,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,28,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4078585378,641201,5101,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (1),2,,30,"gelu_kernel(__half *, unsigned long)"
+4079233331,1408,5122,,,,,,,,,,0.000,181.818,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4079237011,1674616,5125,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4080918251,604722,5153,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,30,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4081452231,640,5172,,,,,,,,,,0.000,400.000,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4081454887,1117669,5175,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4081530237,704,5186,,,,,,,,,,0.000,363.636,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4081533404,1675033,5189,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4082579596,1162243,5220,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,28,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4083215797,600593,5217,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,30,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4083748751,672,5236,,,,,,,,,,0.000,380.952,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4083751471,1119877,5239,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4083823558,672,5250,,,,,,,,,,0.000,380.952,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4083826726,1674105,5253,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4084877363,1152132,5284,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,28,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4085508030,595954,5281,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,30,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4086036471,640,5300,,,,,,,,,,0.000,400.000,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4086039095,1120708,5303,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4086111024,704,5314,,,,,,,,,,0.000,363.636,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4086114224,1674169,5317,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4087166619,1154692,5348,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,28,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4087795400,603250,5345,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,30,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4088440444,4248120,5373,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4088467833,6533669,5383,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4092689812,602193,5376,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (0),1,,28,"gelu_kernel(__half *, unsigned long)"
+4093298277,1344,5392,,,,,,,,,,0.000,190.476,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4093301637,1132644,5395,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4094440425,3328558,5440,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,28,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4095002782,629713,5386,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (1),2,,30,"gelu_kernel(__half *, unsigned long)"
+4095639631,1440,5406,,,,,,,,,,0.000,177.778,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4095643311,1597338,5409,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4097247273,597778,5437,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,30,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4097775799,640,5456,,,,,,,,,,0.000,400.000,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4097778519,1133092,5459,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4097852283,704,5470,,,,,,,,,,0.000,363.636,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4097855483,1593434,5473,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4098917563,1066405,5504,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,28,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4099455413,592146,5501,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,30,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4100004320,640,5520,,,,,,,,,,0.000,400.000,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4100006944,1136004,5523,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4100054599,672,5534,,,,,,,,,,0.000,380.952,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4100057703,1595482,5537,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4101149956,1032006,5568,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,28,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4101660609,593746,5565,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,30,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4102189098,672,5584,,,,,,,,,,0.000,380.952,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4102191882,1134820,5587,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4102261714,704,5598,,,,,,,,,,0.000,363.636,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4102264850,1595803,5601,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4103333550,1048710,5632,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,28,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4103867468,589683,5629,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,30,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4104537457,4247287,5677,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4104570300,6077904,5687,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4108785992,601554,5680,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (0),1,,28,"gelu_kernel(__half *, unsigned long)"
+4109393785,1312,5696,,,,,,,,,,0.000,195.122,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4109396473,1134820,5699,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4110542205,2870842,5744,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,28,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4110649484,629137,5690,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (1),2,,30,"gelu_kernel(__half *, unsigned long)"
+4111285725,1408,5710,,,,,,,,,,0.000,181.818,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4111288669,1595610,5713,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4112890871,596562,5741,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,30,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4113419927,640,5760,,,,,,,,,,0.000,400.000,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4113422550,1134917,5763,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4113494729,672,5774,,,,,,,,,,0.000,380.952,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4113497833,1596346,5777,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4114564538,1059430,5808,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,28,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4115101699,599026,5805,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,30,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4115631104,640,5824,,,,,,,,,,0.000,400.000,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4115633824,1131524,5827,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4115707925,704,5838,,,,,,,,,,0.000,363.636,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4115711092,1592155,5841,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4116772292,1062054,5872,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,28,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4117310031,596338,5869,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,30,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4117841418,640,5888,,,,,,,,,,0.000,400.000,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4117844074,1134372,5891,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4117913472,704,5902,,,,,,,,,,0.000,363.636,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4117916608,1595835,5905,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4118988942,1053894,5936,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,28,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4119519706,595762,5933,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,30,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4120174385,4252087,5981,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4120202794,6076913,5991,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4124427720,608337,5984,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (0),1,,28,"gelu_kernel(__half *, unsigned long)"
+4125042361,1376,6000,,,,,,,,,,0.000,186.046,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4125045817,1166371,6003,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4126218588,2835931,6048,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,28,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4126281019,633905,5994,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (1),2,,30,"gelu_kernel(__half *, unsigned long)"
+4126921867,1408,6014,,,,,,,,,,0.000,181.818,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4126925547,1596027,6017,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4128528261,597938,6045,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,30,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4129061366,704,6064,,,,,,,,,,0.000,363.636,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4129064150,1169348,6067,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4129133719,704,6078,,,,,,,,,,0.000,363.636,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4129136887,1593530,6081,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4130240090,1025830,6112,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,28,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4130736913,592402,6109,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,30,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4131272960,640,6128,,,,,,,,,,0.000,400.000,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4131275744,1168195,6131,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4131336355,672,6142,,,,,,,,,,0.000,380.952,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4131339459,1595578,6145,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4132450787,1014663,6176,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,28,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4132942493,598546,6173,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,30,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4133472394,640,6192,,,,,,,,,,0.000,400.000,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4133475178,1166819,6195,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4133548495,704,6206,,,,,,,,,,0.000,363.636,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4133551631,1594618,6209,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4134648653,1023783,6240,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,28,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4135153577,596690,6237,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,30,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4135879759,4394740,6285,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4135920183,6077232,6295,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4140275651,604849,6288,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (0),1,,28,"gelu_kernel(__half *, unsigned long)"
+4140887348,672,6304,,,,,,,,,,0.000,380.952,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4140889396,1169059,6307,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4141998727,625105,6298,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (1),2,,30,"gelu_kernel(__half *, unsigned long)"
+4142065175,672,6370,,,,,,,,,,0.000,380.952,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4142067287,1170147,6373,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4142631032,704,6319,,,,,,,,,,0.000,363.636,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4142633208,1593882,6322,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4143223803,3128915,6354,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,29,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4143245850,704,6436,,,,,,,,,,0.000,363.636,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4143247994,1362783,6439,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4144233906,704,6385,,,,,,,,,,0.000,363.636,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4144236210,1596218,6388,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4144618585,2303,6502,,,,,,,,,,0.000,111.159,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4144623064,1436413,6505,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4145816877,610609,6351,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,31,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4145840972,704,6451,,,,,,,,,,0.000,363.636,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4145843308,1851988,6454,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4146359854,1623224,6420,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,29,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4147463174,606865,6417,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,31,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4147722304,5504,6517,,,,,,,,,,0.000,46.512,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4147734431,1818485,6520,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4147992134,1848242,6486,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,29,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4149314202,595474,6483,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,31,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4149849496,591986,6552,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,29,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4149919116,598706,6549,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,31,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4150584518,5000389,6581,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4150617339,6079057,6591,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4155586283,611153,6584,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (0),1,,28,"gelu_kernel(__half *, unsigned long)"
+4156204220,672,6600,,,,,,,,,,0.000,380.952,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4156206332,1318784,6603,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4156697644,634065,6594,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (1),2,,30,"gelu_kernel(__half *, unsigned long)"
+4157338716,672,6615,,,,,,,,,,0.000,380.952,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4157340892,1593883,6618,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4157531771,704,6666,,,,,,,,,,0.000,363.636,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4157533979,1317792,6669,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4158839867,2218538,6650,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,29,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4158861211,672,6732,,,,,,,,,,0.000,380.952,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4158863419,1522938,6735,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4158941654,672,6681,,,,,,,,,,0.000,380.952,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4158943862,1596539,6684,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4160394357,2336,6798,,,,,,,,,,0.000,109.589,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4160398933,1513915,6801,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4160524177,611922,6647,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,31,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4160548848,704,6747,,,,,,,,,,0.000,363.636,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4160551120,1854741,6750,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4161706421,993320,6716,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,29,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4162171626,612850,6713,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,31,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4162433412,5440,6813,,,,,,,,,,0.000,47.059,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4162446628,1806069,6816,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4162707868,1856499,6782,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,29,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4164025406,594834,6779,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,31,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4164573519,586865,6848,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,29,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4164629936,597042,6845,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,31,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4165296861,6055339,6897,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4165327263,6402793,6907,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4171353608,627889,6900,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (0),1,,28,"gelu_kernel(__half *, unsigned long)"
+4171731336,636017,6910,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (1),2,,30,"gelu_kernel(__half *, unsigned long)"
+4171988313,671,6916,,,,,,,,,,0.000,381.520,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4171990520,1597017,6919,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4172374489,672,6931,,,,,,,,,,0.000,380.952,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4172376729,1718487,6934,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4173594225,704,6982,,,,,,,,,,0.000,363.636,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4173596497,1597049,6985,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4174102128,672,6997,,,,,,,,,,0.000,380.952,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4174104400,1720151,7000,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4175177578,1182915,6966,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,29,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4175201866,672,7048,,,,,,,,,,0.000,380.952,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4175204138,1869138,7051,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4175806888,611153,6963,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,31,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4175832615,704,7063,,,,,,,,,,0.000,363.636,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4175834919,1936370,7066,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4176829762,1355006,7032,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,29,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4177081243,1376,7114,,,,,,,,,,0.000,186.046,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4177085243,1824564,7117,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4177565854,709935,7029,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,31,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4177787257,4640,7129,,,,,,,,,,0.000,55.172,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4177795705,1965777,7132,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4178671316,1369471,7098,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,29,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4179501200,603538,7095,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,31,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4180048915,600049,7164,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,29,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4180113538,605266,7161,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,31,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4180788192,6077003,7213,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4180818481,6548229,7223,32,16,1,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4186866507,632177,7216,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (0),1,,28,"gelu_kernel(__half *, unsigned long)"
+4187368214,642321,7226,1024,1,1,256,1,1,16,0.000,0.000,,,,,Tesla T4 (1),2,,30,"gelu_kernel(__half *, unsigned long)"
+4187505628,703,7232,,,,,,,,,,0.000,364.154,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4187507835,1627544,7235,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4188017767,672,7247,,,,,,,,,,0.000,380.952,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4188019975,1675032,7250,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4189142387,704,7298,,,,,,,,,,0.000,363.636,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4189144659,1678071,7301,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4189702111,704,7313,,,,,,,,,,0.000,363.636,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4189704415,1634426,7316,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4190803115,1124516,7282,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,29,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4190829674,1504,7364,,,,,,,,,,0.000,170.213,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4190834826,1909457,7367,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4191321657,617937,7279,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,31,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4191348280,704,7379,,,,,,,,,,0.000,363.636,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4191350520,1904051,7382,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4192503265,1062150,7348,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,29,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4192752315,1504,7430,,,,,,,,,,0.000,170.213,Device,,Tesla T4 (0),1,,28,[CUDA memset]
+4192756155,1894897,7433,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (0),1,,28,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4193009617,613970,7345,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,31,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4193282955,5375,7445,,,,,,,,,,0.000,47.628,Device,,Tesla T4 (1),2,,30,[CUDA memset]
+4193293642,1858388,7448,16,4,5,256,1,1,234,0.049,0.016,,,,,Tesla T4 (1),2,,30,turing_fp16_s1688gemm_fp16_256x128_ldg8_f2f_stages_32x1_nn
+4194416978,1054502,7414,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,29,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4194912612,602290,7411,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,31,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4195479800,608657,7480,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (0),1,,29,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)
+4195523222,599345,7477,2,1,1,544,1,1,96,0.007,0.041,,,,,Tesla T4 (1),2,,31,ncclDevKernel_AllReduce_f16_RING(ncclDevKernelArgsStorage<(unsigned long)4096>)

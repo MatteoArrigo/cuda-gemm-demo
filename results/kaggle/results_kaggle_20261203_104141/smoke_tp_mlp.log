@@ -1,0 +1,6 @@
+INFO nccl=2.32.3 ngpus=2 devices=[0:Tesla T4 sm_75; 1:Tesla T4 sm_75] p2p=[0->1=0 1->0=0 ] M=256 H=1024 F=4096
+CHECK status=PASS rel_err_vs_single_gpu=4.973e-04 rel_err_vs_fp64_cpu=5.065e-04
+RESULT mode=single ngpus=1 M=256 H=1024 F=4096 chunks=1 total_ms=0.321 tflops=13.37
+RESULT mode=tp ngpus=2 M=256 H=1024 F=4096 chunks=1 total_ms=0.381 gemm1_gelu_ms=0.111 gemm2_ms=0.097 allreduce_ms=0.167 allreduce_bytes=524288 tflops=11.27
+RESULT mode=serial ngpus=2 M=256 H=1024 F=4096 chunks=2 total_ms=0.508 gemm1_gelu_ms=0.114 gemm2_ms=0.127 allreduce_ms=0.255 allreduce_bytes=524288 tflops=8.46
+RESULT mode=overlap ngpus=2 M=256 H=1024 F=4096 chunks=2 total_ms=0.477 gemm1_gelu_ms=0.121 gemm2_ms=0.135 allreduce_ms=0.278 allreduce_bytes=524288 tflops=9.01

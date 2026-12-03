@@ -1,0 +1,99 @@
+50e8397362cf:335:335 [0] NCCL INFO ENV/Plugin: Could not find: libnccl-env.so
+50e8397362cf:335:335 [0] NCCL INFO cudaDriverVersion 13000
+50e8397362cf:335:335 [0] NCCL INFO Bootstrap: Using eth0:172.19.2.2<0>
+50e8397362cf:335:337 [0] NCCL INFO Socket handshake magic 0x564ab9f2fc4b9d6c (built-in default)
+50e8397362cf:335:335 [0] NCCL INFO NCCL version 2.32.3+cuda12.9
+50e8397362cf:335:335 [0] NCCL INFO NCCL git version unknown unknown
+50e8397362cf:335:340 [0] NCCL INFO NET/Plugin: Could not find: libnccl-net.so
+50e8397362cf:335:340 [0] NCCL INFO NET/IB : No device found.
+50e8397362cf:335:340 [0] NCCL INFO NET/IB : Using [RO]; OOB eth0:172.19.2.2<0>
+
+[2026-12-03 10:42:06] 50e8397362cf:335:340 [0] plugin/net.cc:229 (ncclNetPluginInit) NCCL ATTN Failed to initialize NET plugin IB
+50e8397362cf:335:340 [0] NCCL INFO NET/Socket : Using [0]eth0:172.19.2.2<0>
+50e8397362cf:335:340 [0] NCCL INFO Initialized NET plugin Socket
+50e8397362cf:335:340 [0] NCCL INFO Assigned NET plugin Socket to comm
+50e8397362cf:335:341 [1] NCCL INFO Initialized NET plugin Socket
+50e8397362cf:335:341 [1] NCCL INFO Assigned NET plugin Socket to comm
+50e8397362cf:335:340 [0] NCCL INFO RMA/Plugin: Could not find: libnccl-rma.so
+50e8397362cf:335:340 [0] NCCL INFO RMA/Plugin: Failed to initialize plugin 
+
+[2026-12-03 10:42:06] 50e8397362cf:335:340 [0] transport/rma_socket.cc:32 (ncclRmaSocketProxyInit) NCCL WARN RMA/Socket : rma_socket requires GDRCopy; and GDR Copy is not available
+50e8397362cf:335:340 [0] NCCL INFO RMA/Plugin: Failed to initialize plugin 
+50e8397362cf:335:340 [0] NCCL INFO RMA/Plugin: Failed to initialize any plugin
+50e8397362cf:335:341 [1] NCCL INFO RMA/Plugin: Failed to initialize any plugin
+50e8397362cf:335:340 [0] NCCL INFO GIN/Plugin: Could not find: libnccl-gin.so
+50e8397362cf:335:340 [0] NCCL INFO GIN/Plugin: Failed to initialize any GIN plugin
+50e8397362cf:335:340 [0] NCCL INFO Using network Socket
+50e8397362cf:335:341 [1] NCCL INFO GIN/Plugin: Failed to initialize any GIN plugin
+50e8397362cf:335:341 [1] NCCL INFO Using network Socket
+50e8397362cf:335:340 [0] NCCL INFO Loaded NVML from libnvidia-ml.so.1
+50e8397362cf:335:341 [1] NCCL INFO [Rank 1] ncclCommInitAll comm 0x57b16e5c0de0 rank 1 nranks 2 cudaDev 1 nvmlDev 1 busId 50 commId 0xbc32ae3154dfbf2 - Init START
+50e8397362cf:335:340 [0] NCCL INFO [Rank 0] ncclCommInitAll comm 0x57b16d6fcb70 rank 0 nranks 2 cudaDev 0 nvmlDev 0 busId 40 commId 0xbc32ae3154dfbf2 - Init START
+50e8397362cf:335:340 [0] NCCL INFO RAS client listening socket at ::1<28028>
+50e8397362cf:335:340 [0] NCCL INFO Bootstrap timings total 0.003949 (create 0.000056, send 0.000179, recv 0.000320, ring 0.000054, delay 0.000015)
+50e8397362cf:335:341 [1] NCCL INFO Bootstrap timings total 0.003963 (create 0.000066, send 0.000196, recv 0.000215, ring 0.000040, delay 0.000008)
+50e8397362cf:335:341 [1] NCCL INFO ncclTopoGetCpuAffinity: Affinity for GPU 1 is 0-3. (GPU affinity = 0-3 ; CPU affinity = 0-3).
+50e8397362cf:335:340 [0] NCCL INFO ncclTopoGetCpuAffinity: Affinity for GPU 0 is 0-3. (GPU affinity = 0-3 ; CPU affinity = 0-3).
+50e8397362cf:335:341 [1] NCCL INFO NVLS multicast support is not available on dev 1, transport disabled, symmetric multimem disabled
+50e8397362cf:335:340 [0] NCCL INFO NVLS multicast support is not available on dev 0, transport disabled, symmetric multimem disabled
+50e8397362cf:335:340 [0] NCCL INFO Rank 0: 1 Net devices
+50e8397362cf:335:340 [0] NCCL INFO Rank 0: 0 CollNet devices
+50e8397362cf:335:341 [1] NCCL INFO Rank 1: 1 Net devices
+50e8397362cf:335:341 [1] NCCL INFO Rank 1: 0 CollNet devices
+50e8397362cf:335:340 [0] NCCL INFO Local Net device counts across ranks: min 1 max 1
+50e8397362cf:335:340 [0] NCCL INFO Local CollNet device counts across ranks: min 0 max 0
+50e8397362cf:335:340 [0] NCCL INFO comm 0x57b16d6fcb70 rank 0 nRanks 2 nNodes 1 localRanks 2 localRank 0 MNNVL 0
+50e8397362cf:335:341 [1] NCCL INFO comm 0x57b16e5c0de0 rank 1 nRanks 2 nNodes 1 localRanks 2 localRank 1 MNNVL 0
+50e8397362cf:335:340 [0] NCCL INFO Channel 00/02 : 0 1
+50e8397362cf:335:341 [1] NCCL INFO Trees [0] -1/-1/-1->1->0 [1] -1/-1/-1->1->0
+50e8397362cf:335:340 [0] NCCL INFO Channel 01/02 : 0 1
+50e8397362cf:335:340 [0] NCCL INFO Trees [0] 1/-1/-1->0->-1 [1] 1/-1/-1->0->-1
+50e8397362cf:335:340 [0] NCCL INFO P2P Chunksize set to 131072
+50e8397362cf:335:341 [1] NCCL INFO P2P Chunksize set to 131072
+50e8397362cf:335:341 [1] NCCL INFO PROFILER/Plugin: Could not find: libnccl-profiler.so
+50e8397362cf:335:341 [1] NCCL INFO Check P2P Type isAllDirectP2p 0 directMode 1 isAllCudaP2p 0
+50e8397362cf:335:340 [0] NCCL INFO PROFILER/Plugin: Could not find: libnccl-profiler.so
+50e8397362cf:335:340 [0] NCCL INFO Check P2P Type isAllDirectP2p 0 directMode 1 isAllCudaP2p 0
+50e8397362cf:335:343 [0] NCCL INFO [Proxy Service] Device 1 CPU core 2
+50e8397362cf:335:344 [0] NCCL INFO [Proxy Service] Device 0 CPU core 0
+50e8397362cf:335:346 [0] NCCL INFO [Proxy Service UDS] Device 0 CPU core 0
+50e8397362cf:335:343 [1] NCCL INFO proxy listening socket at 172.19.2.2<43667>
+50e8397362cf:335:344 [0] NCCL INFO proxy listening socket at 172.19.2.2<34207>
+50e8397362cf:335:345 [0] NCCL INFO [Proxy Service UDS] Device 1 CPU core 1
+50e8397362cf:335:340 [0] NCCL INFO TUNER/Plugin: Could not find: libnccl-tuner.so
+50e8397362cf:335:341 [1] NCCL INFO threadThresholds 8/8/64 | 16/8/64 | 512 | 512
+50e8397362cf:335:341 [1] NCCL INFO 2 coll channels, 2 collnet channels, 0 nvls channels, 2 p2p channels, 2 p2p channels per peer
+50e8397362cf:335:340 [0] NCCL INFO threadThresholds 8/8/64 | 16/8/64 | 512 | 512
+50e8397362cf:335:341 [1] NCCL INFO symmetricSupport 0, cuMemEnable 1, globalGinSupport 0, cuMemGdrSupport 1, contiguousRanksPerHost 2, crossNicSupport 1
+50e8397362cf:335:340 [0] NCCL INFO 2 coll channels, 2 collnet channels, 0 nvls channels, 2 p2p channels, 2 p2p channels per peer
+50e8397362cf:335:340 [0] NCCL INFO symmetricSupport 0, cuMemEnable 1, globalGinSupport 0, cuMemGdrSupport 1, contiguousRanksPerHost 2, crossNicSupport 1
+50e8397362cf:335:340 [0] NCCL INFO CC Off, workFifoBytes 1048576
+50e8397362cf:335:341 [1] NCCL INFO ncclCommInitAll comm 0x57b16e5c0de0 rank 1 nranks 2 cudaDev 1 nvmlDev 1 busId 50 commId 0xbc32ae3154dfbf2 - Init COMPLETE
+50e8397362cf:335:341 [1] NCCL INFO Init timings - ncclCommInitAll: rank 1 nranks 2 total 0.91 (kernels 0.81, alloc 0.06, bootstrap 0.00, allgathers 0.00, topo 0.02, graphs 0.00, connections 0.01, rest 0.00)
+50e8397362cf:335:340 [0] NCCL INFO ncclCommInitAll comm 0x57b16d6fcb70 rank 0 nranks 2 cudaDev 0 nvmlDev 0 busId 40 commId 0xbc32ae3154dfbf2 - Init COMPLETE
+50e8397362cf:335:340 [0] NCCL INFO Init timings - ncclCommInitAll: rank 0 nranks 2 total 0.91 (kernels 0.81, alloc 0.06, bootstrap 0.00, allgathers 0.00, topo 0.02, graphs 0.00, connections 0.01, rest 0.00)
+INFO nccl=2.32.3 ngpus=2 devices=[0:Tesla T4 sm_75; 1:Tesla T4 sm_75] p2p=[0->1=0 1->0=0 ]
+50e8397362cf:335:348 [0] NCCL INFO Channel 00 : 0[0] -> 1[1] via SHM/direct
+50e8397362cf:335:348 [0] NCCL INFO Channel 01 : 0[0] -> 1[1] via SHM/direct
+50e8397362cf:335:347 [1] NCCL INFO Channel 00 : 1[1] -> 0[0] via SHM/direct
+50e8397362cf:335:347 [1] NCCL INFO Channel 01 : 1[1] -> 0[0] via SHM/direct
+50e8397362cf:335:347 [1] NCCL INFO Connected all rings, use ring PXN 0 GDR 1
+50e8397362cf:335:348 [0] NCCL INFO Connected all rings, use ring PXN 0 GDR 1
+RESULT op=allreduce dtype=half ngpus=2 bytes=4096 count=2048 time_us=20.57 algbw_GBps=0.199 busbw_GBps=0.199 errors=0 status=PASS iters=3
+RESULT op=allreduce dtype=half ngpus=2 bytes=8192 count=4096 time_us=22.56 algbw_GBps=0.363 busbw_GBps=0.363 errors=0 status=PASS iters=3
+RESULT op=allreduce dtype=half ngpus=2 bytes=16384 count=8192 time_us=26.62 algbw_GBps=0.615 busbw_GBps=0.615 errors=0 status=PASS iters=3
+RESULT op=allreduce dtype=half ngpus=2 bytes=32768 count=16384 time_us=31.74 algbw_GBps=1.032 busbw_GBps=1.032 errors=0 status=PASS iters=3
+RESULT op=allreduce dtype=half ngpus=2 bytes=65536 count=32768 time_us=45.17 algbw_GBps=1.451 busbw_GBps=1.451 errors=0 status=PASS iters=3
+RESULT op=allreduce dtype=half ngpus=2 bytes=131072 count=65536 time_us=90.68 algbw_GBps=1.445 busbw_GBps=1.445 errors=0 status=PASS iters=3
+RESULT op=allreduce dtype=half ngpus=2 bytes=262144 count=131072 time_us=113.98 algbw_GBps=2.300 busbw_GBps=2.300 errors=0 status=PASS iters=3
+RESULT op=allreduce dtype=half ngpus=2 bytes=524288 count=262144 time_us=141.93 algbw_GBps=3.694 busbw_GBps=3.694 errors=0 status=PASS iters=3
+RESULT op=allreduce dtype=half ngpus=2 bytes=1048576 count=524288 time_us=206.15 algbw_GBps=5.086 busbw_GBps=5.086 errors=0 status=PASS iters=3
+RESULT op=allreduce dtype=float ngpus=2 bytes=4096 count=1024 time_us=20.48 algbw_GBps=0.200 busbw_GBps=0.200 errors=0 status=PASS iters=3
+RESULT op=allreduce dtype=float ngpus=2 bytes=8192 count=2048 time_us=22.54 algbw_GBps=0.363 busbw_GBps=0.363 errors=0 status=PASS iters=3
+RESULT op=allreduce dtype=float ngpus=2 bytes=16384 count=4096 time_us=24.29 algbw_GBps=0.675 busbw_GBps=0.675 errors=0 status=PASS iters=3
+RESULT op=allreduce dtype=float ngpus=2 bytes=32768 count=8192 time_us=30.94 algbw_GBps=1.059 busbw_GBps=1.059 errors=0 status=PASS iters=3
+RESULT op=allreduce dtype=float ngpus=2 bytes=65536 count=16384 time_us=44.63 algbw_GBps=1.468 busbw_GBps=1.468 errors=0 status=PASS iters=3
+RESULT op=allreduce dtype=float ngpus=2 bytes=131072 count=32768 time_us=86.95 algbw_GBps=1.507 busbw_GBps=1.507 errors=0 status=PASS iters=3
+RESULT op=allreduce dtype=float ngpus=2 bytes=262144 count=65536 time_us=112.44 algbw_GBps=2.331 busbw_GBps=2.331 errors=0 status=PASS iters=3
+RESULT op=allreduce dtype=float ngpus=2 bytes=524288 count=131072 time_us=146.97 algbw_GBps=3.567 busbw_GBps=3.567 errors=0 status=PASS iters=3
+RESULT op=allreduce dtype=float ngpus=2 bytes=1048576 count=262144 time_us=205.77 algbw_GBps=5.096 busbw_GBps=5.096 errors=0 status=PASS iters=3

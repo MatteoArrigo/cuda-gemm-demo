@@ -1,0 +1,28 @@
+-- The CXX compiler identification is GNU 13.3.0
+-- The CUDA compiler identification is NVIDIA 13.0.88 with host compiler GNU 13.3.0
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Detecting CUDA compiler ABI info
+-- Detecting CUDA compiler ABI info - done
+-- Check for working CUDA compiler: /usr/local/cuda/bin/nvcc - skipped
+-- Detecting CUDA compile features
+-- Detecting CUDA compile features - done
+-- Found CUDAToolkit: /usr/local/cuda/targets/x86_64-linux/include;/usr/local/cuda/targets/x86_64-linux/include/cccl (found version "13.0.88")
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success
+-- Found Threads: TRUE
+-- NCCL: /tmp/nccl_home/include /tmp/nccl_home/lib/libnccl.so
+-- Configuring done (5.7s)
+-- Generating done (0.0s)
+-- Build files have been written to: /tmp/cuda_gemm_build_sm75
+[ 25%] Building CUDA object CMakeFiles/nccl_allreduce.dir/src/multigpu/allreduce_bench.cu.o
+[ 50%] Building CUDA object CMakeFiles/tp_mlp.dir/src/multigpu/tp_mlp.cu.o
+[ 75%] Linking CUDA executable nccl_allreduce
+[ 75%] Built target nccl_allreduce
+[100%] Linking CUDA executable tp_mlp
+[100%] Built target tp_mlp
+-rwxr-xr-x 1 root root 1053768 Dec  3 10:42 /tmp/cuda_gemm_build_sm75/nccl_allreduce
+-rwxr-xr-x 1 root root 1050040 Dec  3 10:42 /tmp/cuda_gemm_build_sm75/tp_mlp
