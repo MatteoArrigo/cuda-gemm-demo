@@ -45,5 +45,16 @@ done
 NORM="$BUILD/norm --reps 1 --warmup 0 --t 4096 --h 4096"
 prof norm_fused_4096   "fused_add"                        1 $NORM --impl fused
 prof norm_unfused_4096 "add_kernel|rmsnorm|quant_fp8"     3 $NORM --impl unfused
+# T = 1024: the unfused intermediates (h, y: 8 MB each) fit in the 32 MB L2 -> DRAM bytes show whether they stay there
+NORM1K="$BUILD/norm --reps 1 --warmup 0 --t 1024 --h 4096"
+prof norm_fused_1024   "fused_add"                        1 $NORM1K --impl fused
+prof norm_unfused_1024 "add_kernel|rmsnorm|quant_fp8"     3 $NORM1K --impl unfused
+if [ -x "$TORCH_PY" ]; then          # Inductor's generated kernel(s) for the same op, at both hidden sizes
+  for H in 4096 8192; do
+    echo "== norm_compile_4096x$H"
+    $NCU --set full --profile-from-start off -f -o "profiles/mb_norm_compile_4096x$H" "$TORCH_PY" bench/torch_norm.py \
+         --configs "4096,$H" --only torch_compile --profile > /dev/null
+  done
+fi
 python3 scripts/ncu_memory_bound.py profiles/mb_*.ncu-rep > profiles/ncu_memory_bound.csv
 echo "wrote profiles/ncu_memory_bound.csv"

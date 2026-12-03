@@ -10,7 +10,7 @@ bw = peaks["dram_copy_GBps"] * 1e9; f32 = peaks["fp32_ffma_tflops"] * 1e12; tc =
 fig, ax = plt.subplots(figsize=(9, 6)); x = np.logspace(-1, 4, 200)
 ax.plot(x, np.minimum(x * bw, f32), "k-", label=f"FP32 roof: {peaks['fp32_ffma_tflops']:.1f} TFLOPS, {peaks['dram_copy_GBps']:.0f} GB/s")
 ax.plot(x, np.minimum(x * bw, tc), "k--", label=f"Tensor roof (FP16/FP32acc): {peaks['fp16_mma_f32acc_tflops']:.1f} TFLOPS")
-TC_IDS = {9, 10, 11, 100, 101, 1031, 1032}
+TC_IDS = {9, 10, 11, 14, 15, 100, 101, 1031, 1032, 1101, 1104, 1105, 1401, 1404, 1405}
 rows = []
 for _, r in ncu.iterrows():
     n = size.get(r.id, 4096); flop = 2.0 * n ** 3; byt = r.dram_read_bytes + r.dram_write_bytes

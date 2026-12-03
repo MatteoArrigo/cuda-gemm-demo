@@ -1,0 +1,24 @@
+report,kernels,n_kernels,duration_us,dram_read_MB,dram_write_MB,achieved_gbps,dram_active_pct,l2_hit_pct,ldg_sectors_per_req,ldgsts_sectors_per_req,warps_active_pct,issue_active_pct,tensor_pipe_pct,main_kernel_regs,sm_clock_ghz,main_kernel_top_stalls
+mb_dec_cudnn_b1_g4_32k,"cudnn_generated_fort_native_sdpa_sm80_flash_fprop_ + void cudnn::lean_reduction_kernel<0, 0, 0>",2,441.44,134.52,1.53,308.2,81.7,0.5,16.00,16.00,8.5,8.9,15.1,202,0.00,long_scoreboard=7.49; wait=1.95; selected=1.00
+mb_dec_cudnn_b32_g8_8k,cudnn_generated_fort_native_sdpa_sm80_flash_fprop_,1,1649.22,537.17,1.47,326.6,86.6,0.1,16.00,16.00,8.9,6.5,13.0,162,0.00,long_scoreboard=9.89; wait=1.96; barrier=1.42
+mb_dec_flash_b1_g4_32k,void flash_fwd_splitkv_kernel<Flash_fwd_kernel_tra + void flash_fwd_splitkv_combine_kernel<Flash_fwd_ke,2,411.81,134.42,1.23,329.4,87.3,0.7,16.00,16.00,8.3,21.4,64.5,200,0.00,wait=2.66; selected=1.00; long_scoreboard=0.41
+mb_dec_flash_b32_g8_8k,"void flash_fwd_kernel<Flash_fwd_kernel_traits<128,",1,2120.19,537.35,2.82,254.8,88.5,14.6,16.00,16.03,8.2,26.6,75.5,255,0.00,wait=2.38; selected=1.00; short_scoreboard=0.09
+mb_dec_v1_b1_g4_32k,"void paged_decode_kernel<128, 4, 4>",1,2173.38,134.67,1.27,62.5,16.6,0.1,11.00,16.00,8.3,28.2,0.0,125,0.00,wait=1.00; selected=1.00; short_scoreboard=0.82
+mb_dec_v2_b1_g4_32k,"void paged_decode_kernel<128, 4, 4> + void decode_combine_kernel<128>",2,448.80,134.42,1.15,302.1,80.1,0.4,10.88,16.00,22.1,57.3,0.0,125,0.00,wait=1.04; selected=1.00; short_scoreboard=0.73
+mb_dec_v2_b32_g8_8k,"void paged_decode_kernel<128, 8, 4> + void decode_combine_kernel<128>",2,2398.24,538.83,2.50,225.7,59.9,0.1,10.79,16.00,16.6,53.7,0.0,208,0.00,selected=1.00; wait=0.87; short_scoreboard=0.72
+mb_dec_v2_b8_g8_d64_1k,"void paged_decode_kernel<64, 8, 4> + void decode_combine_kernel<64>",2,60.70,8.68,0.04,143.7,50.0,3.7,8.60,16.00,17.3,42.7,0.0,208,0.00,selected=1.00; wait=0.84; short_scoreboard=0.68
+mb_dec_v3_b1_g4_32k,"void paged_decode_tc_kernel<128, 4> + void decode_combine_kernel<128>",2,496.35,134.33,1.41,273.5,72.5,0.5,10.93,16.00,8.5,18.9,11.6,136,0.00,wait=2.06; short_scoreboard=1.00; selected=1.00
+mb_dec_v3_b32_g8_8k,"void paged_decode_tc_kernel<128, 8>",1,1852.86,538.07,1.40,291.2,77.2,0.1,10.98,16.00,8.3,18.1,10.9,137,0.00,wait=2.00; long_scoreboard=1.16; short_scoreboard=1.01
+mb_dec_v3_b8_g8_d64_1k,"void paged_decode_tc_kernel<64, 8> + void decode_combine_kernel<64>",2,45.34,8.66,0.00,191.0,66.5,3.8,8.96,16.00,17.1,20.1,7.5,88,0.00,long_scoreboard=4.35; wait=2.02; short_scoreboard=1.08
+mb_gemv_cublas_m16_11008x4096,void Kernel2<cutlass_80_wmma_tensorop_f16_s161616g,1,333.70,90.40,1.29,274.8,95.5,42.9,16.00,,18.9,5.0,10.9,128,0.00,long_scoreboard=28.22; mio_throttle=8.60; short_scoreboard=4.55
+mb_gemv_cublas_m1_11008x4096,"enable_if<!T7, void>::type kernel<int, int, __half",1,341.38,90.22,0.29,265.1,92.2,0.5,1.50,,16.2,41.5,0.0,216,0.00,long_scoreboard=1.57; selected=1.00; wait=0.89
+mb_gemv_fp8_m16_11008x4096,"void wq_gemm_kernel<1, 2>",1,237.06,45.33,1.18,196.2,68.2,63.8,8.83,,75.5,16.9,15.9,48,0.00,long_scoreboard=23.70; lg_throttle=21.20; wait=2.52
+mb_gemv_fp8_m1_11008x4096,"void wq_gemm_kernel<1, 1>",1,193.47,45.20,1.10,239.3,83.2,1.3,3.98,,108.5,11.6,9.9,40,0.00,long_scoreboard=87.17; lg_throttle=5.84; wait=2.84
+mb_gemv_w4_m16_11008x4096,"void wq_gemm_kernel<0, 2>",1,187.65,23.39,0.00,124.7,43.3,78.5,7.68,,60.7,24.9,20.3,60,0.00,lg_throttle=14.43; long_scoreboard=8.43; wait=1.79
+mb_gemv_w4_m1_11008x4096,"void wq_gemm_kernel<0, 1>",1,102.56,23.27,0.00,226.9,78.9,3.4,2.36,,77.6,37.7,17.9,48,0.00,long_scoreboard=18.35; wait=1.79; not_selected=1.44
+mb_norm_compile_4096x4096,triton_red_fused__fused_rms_norm__to_copy_abs_add_,1,366.66,67.12,31.08,267.8,93.1,0.7,16.00,,94.2,34.1,0.0,26,0.00,long_scoreboard=18.50; barrier=7.45; short_scoreboard=2.99
+mb_norm_compile_4096x8192,triton_red_fused__fused_rms_norm__to_copy_abs_add_,1,798.34,134.24,77.17,264.8,92.0,2.3,8.00,,97.7,23.9,0.0,40,0.00,long_scoreboard=32.18; barrier=10.49; not_selected=1.67
+mb_norm_fused_1024,void fused_add_rmsnorm_fp8_kernel<2>,1,67.33,16.80,0.58,258.0,89.7,2.5,16.00,,97.0,30.0,0.0,38,0.00,long_scoreboard=28.86; barrier=2.43; short_scoreboard=1.74
+mb_norm_fused_4096,void fused_add_rmsnorm_fp8_kernel<2>,1,368.29,67.13,31.25,267.1,92.8,3.2,16.00,,99.4,20.7,0.0,38,0.00,long_scoreboard=38.85; barrier=10.47; short_scoreboard=1.79
+mb_norm_unfused_1024,add_kernel + void rmsnorm_kernel<2> + void quant_fp8_kernel<2>,3,141.98,36.02,0.07,254.2,88.4,0.5,16.00,,91.2,17.8,0.0,27,0.00,long_scoreboard=120.77; wait=1.71; selected=1.00
+mb_norm_unfused_4096,add_kernel + void rmsnorm_kernel<2> + void quant_fp8_kernel<2>,3,603.84,134.28,30.24,272.5,94.7,0.2,16.00,,92.0,15.5,0.0,27,0.00,long_scoreboard=163.19; wait=1.64; lg_throttle=1.64
