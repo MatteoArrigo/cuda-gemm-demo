@@ -15,6 +15,10 @@ reference, profiled with Nsight Compute, and benchmarked against **cuBLAS, CUTLA
 | **Fused attention** (FlashAttention-style, causal/full, D=64/128, any S) | **24–34 TFLOPS; 3.7–6× faster than unfused cuBLAS (up to 12× causal); ~70× less HBM traffic; 5× more accurate** | [docs/attention.md](docs/attention.md) |
 | **Full transformer layer** (fused epilogues + fused attention, one pipeline) | **1.3–3.3× faster than composing cuBLAS calls**; **1.2× faster than PyTorch 2.11 eager** (cuBLASLt + SDPA) on the same layer | [`results/layer_sweep.csv`](results/layer_sweep.csv) |
 | **PyTorch integration** (custom ops, drop-in in a real layer) | `gemm_fused` / `flash_attn` ops match PyTorch's own FP16 accuracy; a full layer built from them is **1.21–1.24× faster than PyTorch eager**; attention is within 0.7–1.2× of PyTorch's FlashAttention backend | [`python/`](python/) |
+| **Paged-KV decode attention** (GQA, flash-decoding split-K, Tensor Core variant) | reads the paged cache directly at 79–93 % of DRAM copy bandwidth; **within ±5 % of PyTorch's cuDNN SDPA in most configs** (which needs a contiguous cache: gather + SDPA = **5.4× slower**, median) | [docs/memory_bound.md](docs/memory_bound.md) |
+| **W4A16 / W8A16 GEMV** (INT4 g128, FP8 per-channel, Tensor Cores, pre-shuffled weights) | **2.3–2.9× faster than cuBLAS FP16 at batch 1** (W4), 1.5–1.6× (FP8); ncu explains the batch-16 limit | [docs/memory_bound.md](docs/memory_bound.md) |
+| **Kernel 10 in CuTe, and with TMA + mbarrier + warp specialisation** | CuTe: layouts proven identical (0 / 118,784 offsets differ), same SASS mix, no cost; TMA version: **−22 % cycles vs kernel 10, tensor pipe 94 % (CUTLASS 95 %)**, 1.17–1.24× free-running | [docs/cute_gemm.md](docs/cute_gemm.md) |
+| **Multi-GPU** (NCCL all-reduce busbw, Megatron TP MLP, compute/comm overlap) | Kaggle 2× T4 package + α-β model; results in [docs/multi_gpu.md](docs/multi_gpu.md) once the Kaggle run is ingested | [kaggle/](kaggle/) |
 | **Correctness** | every kernel gated by an independent **FP64 CPU reference** (not just "matches cuBLAS"); ragged shapes, fuzzed tile configs | [correctness](docs/correctness.md) |
 
 ## What is in the repo
@@ -37,6 +41,9 @@ flowchart LR
 | Fused attention + unfused baseline | [`src/attention/`](src/attention/), [`src/attn_main.cu`](src/attn_main.cu) |
 | End-to-end layer (fused vs library) | [`src/layer/transformer_layer.cuh`](src/layer/transformer_layer.cuh), [`src/layer_main.cu`](src/layer_main.cu) |
 | PyTorch extension + tests/benchmarks | [`python/`](python/) |
+| Memory-bound inference kernels: paged decode, quantised GEMV, fused norm | [`src/decode/`](src/decode/), [`src/gemv/`](src/gemv/), [`src/norm/`](src/norm/) + runners `src/{decode,gemv,norm}_main.cu` |
+| CuTe GEMM (kernel 14), TMA + warp-specialised GEMM (kernel 15), sm_120 TMA probe | [`src/kernels/14_cute_mma.cuh`](src/kernels/14_cute_mma.cuh), [`src/kernels/15_tma_ws.cuh`](src/kernels/15_tma_ws.cuh), [`scripts/tma_probe.cu`](scripts/tma_probe.cu) |
+| Multi-GPU (NCCL): all-reduce benchmark, tensor-parallel MLP, Kaggle package | [`src/multigpu/`](src/multigpu/), [`kaggle/`](kaggle/) |
 | Benchmarks, plots, profiling scripts | [`bench/`](bench/), [`scripts/`](scripts/), [`profiles/`](profiles/) |
 
 ## 1 · GEMM: 0.13 → 30.7 TFLOPS, one idea at a time
@@ -109,6 +116,58 @@ Attention alone vs every PyTorch SDPA backend (ms, lower is better; math backend
 
 Reading it straight: a from-scratch kernel **beats PyTorch's FlashAttention and mem-efficient backends on D=128 full-mask and is 1.4–2.1× faster than the mem-efficient backend in every case**, trails FlashAttention by up to ~30 % on D=64 and is **behind NVIDIA's cuDNN attention in most cases** (cuDNN is the one to beat, and the gap is the tensor-pipe utilisation analysed in [docs/attention.md](docs/attention.md)). For GEMMs, the fused bias+GELU epilogue is 1.28× faster than eager F.linear+gelu, residual is on par (1.02×), but plain GEMM+bias is **0.79× of cuBLASLt**, which already fuses bias natively. The layer-level win comes from fusing epilogues and attention, not from beating cuBLAS at raw GEMM.
 
+## 6 · Memory-bound inference: decode attention, quantised GEMV, fused norm
+The metric here is **% of the measured DRAM copy bandwidth** (328 GB/s), not FLOPs. Full analysis in
+[docs/memory_bound.md](docs/memory_bound.md).
+
+* **Paged-KV decode with GQA** ([`src/decode/paged_decode.cuh`](src/decode/paged_decode.cuh)):
+  * **v1** (one CTA per sequence × KV head) keeps DRAM only 17 % busy at batch 1.
+  * **v2** splits the sequence (flash-decoding + LSE combine), with a wave-efficiency rule that avoids a partial last
+    wave (measured: 80 CTAs on 78 slots lose 18 %). 4.8× under ncu.
+  * **v3** maps the G query heads onto Tensor Core rows when the CUDA-core version becomes instruction-bound
+    (G = 8: issue 54 % → 18 %).
+  * **vs PyTorch:** within ±5 % of cuDNN SDPA in most configs, and 1.0–1.5× faster than the flash backend. SDPA needs a
+    contiguous cache, and **gather + SDPA is 5.4× slower (median)** than reading the pages directly. cuDNN is ahead by
+    about 17 % at batch 1 with G = 1, and by 12 % under ncu at B = 32, G = 8 (87 % vs 77 % DRAM busy).
+* **W4A16 / W8A16 GEMV** ([`src/gemv/wq_gemv.cuh`](src/gemv/wq_gemv.cuh)): Tensor Cores even at batch 1, with
+  weights pre-shuffled so one 128-bit load = one lane's MMA fragments, and FP16 magic-number INT4 dequant.
+  * **W4 is 2.3–2.9× faster than cuBLAS FP16 at batch 1** and 1.7–2.1× at batch 16; FP8 1.3–1.6×.
+  * ncu shows why W4 at batch 16 drops to 43 % DRAM busy: the X-fragment loads fill the LSU queue (`lg_throttle`).
+  * Roofline model: W4 would stay weight-bound up to batch 62.
+* **Fused residual + RMSNorm + per-token FP8** ([`src/norm/fused_norm.cuh`](src/norm/fused_norm.cuh)):
+  * 7H instead of 13H bytes per token → **1.6–1.9× faster than three kernels** once the intermediates no longer fit
+    the 32 MB L2 (they do at T = 256–1024, where the gain is 1.19–1.34×).
+  * 3–6.6× faster than PyTorch eager.
+  * **`torch.compile` matches it** (identical under ncu, 11–32 % faster free-running at mid sizes). Reported as is.
+
+![memory-bound roofline](docs/img/roofline_memory_bound.png)
+
+## 7 · CuTe and a Hopper-style mainloop on sm_120
+* **Kernel 14** is kernel 10 rewritten in CuTe (CUTLASS 3.x): `Swizzle<2,3,3>` / `Swizzle<3,3,log2(BN)−3>` and a
+  permuted `TiledMMA` reproduce kernel 10's layouts. [`scripts/cute_swizzle_check.cu`](scripts/cute_swizzle_check.cu)
+  proves it element by element (0 of 118,784 offsets differ). Same SASS instruction mix per k-tile; 99 instead of 161
+  lines; performance level or slightly ahead (median +4.5 % over 12 paired configs).
+* **Kernel 15**: a probe ([`scripts/tma_probe.cu`](scripts/tma_probe.cu)) shows sm_120 runs TMA, transaction mbarriers
+  and clusters, but not wgmma. So kernel 15 keeps the `mma.sync` consumers and replaces the cp.async ring with one
+  producer warp issuing TMA into a full/empty mbarrier ring. Under ncu: **22 % fewer cycles than kernel 10, tensor
+  pipe 94 % busy (kernel 10: 73 %, CUTLASS: 95 %)**, the per-k-tile `__syncthreads` gone. Free-running 1.17–1.24×
+  kernel 10 and ahead of cuBLAS at every size. A SASS audit found ptxas guarding each TMA with a cluster check; using
+  the `.shared::cta` destination removed it. Details: [docs/cute_gemm.md](docs/cute_gemm.md).
+
+## 8 · Multi-GPU: NCCL all-reduce and tensor parallelism
+[`src/multigpu/`](src/multigpu/):
+* `nccl_allreduce` measures algbw and busbw (busbw = algbw · 2(n−1)/n), with every element verified first.
+* `tp_mlp` runs a Megatron-style MLP: W1 split by columns, W2 by rows, **one all-reduce per MLP**. It is checked
+  against the single-GPU result and an FP64 CPU reference, timed serial and chunked, with **GEMM/all-reduce overlap
+  on separate streams**, and writes a per-chunk timeline.
+
+The development machine has one GPU, so the measurements run on Kaggle's free **2× T4**:
+[`kaggle/run_kaggle.sh`](kaggle/run_kaggle.sh) does environment discovery, the sm_75 build, smoke tests, nccl-tests
+as a reference, the TP sweep and an nsys attempt, with per-step timeouts and a results tarball on exit.
+[`scripts/alpha_beta_model.py`](scripts/alpha_beta_model.py) fits α-β to the measured all-reduce, checks it against
+the measured TP times, and extrapolates to 8× H100, clearly labelled **MODEL, not measured**. Method, steps and
+results: [docs/multi_gpu.md](docs/multi_gpu.md), [kaggle/README.md](kaggle/README.md).
+
 ## How to trust the numbers
 * **Measured ceilings, not datasheets**: FP32 16.7, FP16 `mma` 72.8, FP8 `mma` up to 109 TFLOPS, DRAM 328 GB/s ([`scripts/peaks.cu`](scripts/peaks.cu)).
 * **Laptop GPU noise** (power-capped, ±10–30 % swings, throttles under sustained load): comparisons use interleaved rounds within the same size; differences under ~5 % are noise; both free-running and ncu-locked-clock numbers are reported.
@@ -122,7 +181,9 @@ Reading it straight: a from-scratch kernel **beats PyTorch's FlashAttention and 
 | GEMM, attention, Tensor Cores, CUTLASS | §1–§3; CUTLASS 3.9 used as the measured baseline |
 | Nsight profiling, memory- vs compute-bound reasoning | ncu stall attribution, roofline from measured ceilings, traffic analysis of fusion ([`docs/ncu_findings.md`](docs/ncu_findings.md), [`docs/attention.md`](docs/attention.md)) |
 | End-to-end performance work | end-to-end layer, PyTorch ops, ragged shapes, fused epilogues |
-| Multi-GPU | not covered yet (single-GPU machine). Porting notes for Hopper/datacenter Blackwell (TMA, `wgmma`, `tcgen05`, warp specialisation): [`docs/hopper_blackwell_port.md`](docs/hopper_blackwell_port.md) |
+| Memory-bound / inference kernels | paged-KV GQA decode, W4A16/W8A16 GEMV, fused norm + FP8 quant, % of DRAM bandwidth with ncu evidence (§6) |
+| CUTLASS 3.x / CuTe, TMA, warp specialisation | kernel 14 (CuTe, proven layout-equal), kernel 15 (TMA + mbarrier + producer warp) after probing sm_120 (§7); port notes for Hopper/datacenter Blackwell: [`docs/hopper_blackwell_port.md`](docs/hopper_blackwell_port.md) |
+| Multi-GPU | NCCL all-reduce (algbw/busbw), Megatron tensor-parallel MLP with compute/communication overlap, α-β model (§8) |
 
 ## Reproduce
 ```bash
@@ -135,9 +196,27 @@ build-sm120/layer --b 4 --s 2048 --h 16 --d 64 --check --cpu-check              
 python3 bench/run_attn.py && python3 bench/run_layer.py && python3 bench/run_all.py              # sweeps -> results/*.csv
 python3 scripts/plot_showcase.py                                                                 # figures -> docs/img/
 python python/test_and_bench.py                                                                  # PyTorch ops (torch cu128 wheel)
+build-sm120/decode --impl v2 --b 1 --hq 32 --hkv 8 --d 128 --ctx 32768 --ragged --check           # paged decode (v1|v2|v3)
+build-sm120/gemv --impl w4 --m 1 --n 11008 --k 4096 --check                                       # W4A16 GEMV (w4|fp8|cublas)
+build-sm120/norm --impl fused --t 4096 --h 4096 --check                                            # fused norm (fused|unfused)
+build-sm120/gemm --kernel 15 --size 4096 --check && build-sm120/tma_probe && build-sm120/cute_swizzle_check
+python3 bench/run_decode.py && python3 bench/run_gemv_norm.py && scripts/profile_memory_bound.sh   # memory-bound sweeps + ncu
+python3 scripts/roofline_memory_bound.py                                                          # -> docs/img/roofline_memory_bound.png
+# multi-GPU: see kaggle/README.md (Kaggle 2x T4), then scripts/ingest_kaggle.py <tarball>
 ```
 
 ## Limits and next steps
-Forward pass only (no attention backward); D ∈ {64,128}; no GQA/sliding-window; FP8 GEMM has no ragged-edge path; single GPU (no NCCL/tensor-parallel overlap); no `wgmma`/TMA because this part is sm_120 — see the port notes. Next: `ldmatrix`→`mma` software pipelining in attention, FP8 attention, CuTe/CUTLASS 3.x port, persistent stream-K scheduling, multi-GPU overlap.
+* **Training:** forward pass only. The FlashAttention-2 backward is designed but not implemented
+  ([docs/roadmap.md](docs/roadmap.md)).
+* **Attention:** D ∈ {64, 128}; no sliding window. The FP8 GEMM has no ragged-edge path.
+* **Decode:** cuDNN remains ahead at batch 1 with G = 1 and keeps DRAM busier at large batch (more bytes in flight
+  than v3's 2-stage ring). Next: a deeper ring at D = 128, BF16/FP8 KV.
+* **W4 GEMV at batch 16** is limited by its X-fragment loads (ncu `lg_throttle`). Next: stage X through shared memory
+  / `ldmatrix`.
+* **Fused norm:** level with `torch.compile`. Its value is as part of a larger fusion (into the next GEMM's prologue).
+* **Hopper features:** this part (sm_120) has TMA and mbarriers but no `wgmma` / `tcgen05`, so kernel 15 is half of a
+  Hopper mainloop ([port notes](docs/hopper_blackwell_port.md)). Next: persistent stream-K scheduling, TMA multicast
+  across a cluster (measure first: kernel 10 is not L2-bound here).
+* **Multi-GPU** results come from 2× T4 over PCIe. The H100 numbers are a labelled model, not a measurement.
 
 *Reference ideas: S. Boehm's matmul walkthrough (progression of ideas), NVIDIA CUTLASS docs, FlashAttention 1/2 papers; all code here written independently.*
