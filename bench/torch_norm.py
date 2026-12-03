@@ -5,6 +5,7 @@
   compile : the same function through torch.compile (Inductor generates fused Triton kernels): the "a compiler can fuse
             this too" baseline.
 Configs "T,H" separated by ';'. L2 flushed before every timed call (as in the CUDA runners). One RESULT line per op.
+--only NAME --profile: run that op once untimed (compiling it), then once between cudaProfilerStart/Stop (for ncu).
 Bandwidth uses the fused kernel's minimum traffic (7H bytes per token) so GB/s are comparable to `build-sm120/norm`.
 """
 import argparse, statistics
@@ -24,18 +25,28 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--configs", required=True); ap.add_argument("--reps", type=int, default=50)
     ap.add_argument("--warmup", type=int, default=10)
+    ap.add_argument("--only", choices=["torch_eager", "torch_compile"]); ap.add_argument("--profile", action="store_true")
     a = ap.parse_args()
     dev = torch.device("cuda")
     flush = torch.empty(max(4 * torch.cuda.get_device_properties(dev).L2_cache_size, 64 << 20), dtype=torch.uint8, device=dev)
-    compiled = torch.compile(step, dynamic=False)
     for cfg in a.configs.split(";"):
         T, H = (int(v) for v in cfg.split(","))
+        # A fresh compile per shape: one compiled function called with many static shapes recompiles per shape, and after
+        # torch._dynamo.config.cache_size_limit (8) recompiles it silently falls back to EAGER, which made the "compile"
+        # rows for the later shapes measure eager PyTorch (found when ncu showed Inductor's kernel 6x faster than the sweep).
+        torch._dynamo.reset()
+        compiled = torch.compile(step, dynamic=False)
         x = torch.rand(T, H, device=dev, dtype=torch.float16) * 2 - 1
         r = torch.rand(T, H, device=dev, dtype=torch.float16) * 2 - 1
         g = 1 + 0.5 * (torch.rand(H, device=dev, dtype=torch.float16) * 2 - 1)
         min_bytes = 7.0 * T * H + 4 * T + 2 * H
         for name, fn in (("torch_eager", step), ("torch_compile", compiled)):
+            if a.only and name != a.only: continue
             fn(x, r, g); torch.cuda.synchronize()
+            if a.profile:
+                flush.zero_(); torch.cuda.synchronize()
+                torch.cuda.cudart().cudaProfilerStart(); fn(x, r, g); torch.cuda.synchronize(); torch.cuda.cudart().cudaProfilerStop()
+                print(f"RESULT impl={name} T={T} H={H} status=PROFILED", flush=True); continue
             ev = [(torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)) for _ in range(a.reps + a.warmup)]
             for e0, e1 in ev:
                 flush.zero_(); e0.record(); fn(x, r, g); e1.record()
