@@ -460,8 +460,9 @@ inline int decode_ctas_per_sm(bool tc) {
 
 // Split heuristic (v2/v3): wave quantisation. With n = B*Hkv*splits equal CTAs and `wave` = SMs x CTAs/SM resident
 // slots, the machine is busy for ceil(n/wave) waves, of which n/(ceil(n/wave)*wave) is useful ("wave efficiency").
-// Measured on this GPU (docs/memory_bound.md): 32 CTAs on 26 slots = one full wave + a 6-CTA tail -> 201 GB/s, while
-// 48-128 CTAs reach 248-256 GB/s. We pick the smallest split count whose efficiency is >= 0.85 x the best one (fewer
+// Measured on this GPU (results/decode_splits.csv, bench/run_decode_splits.py: v2, B=1, Hkv=8, D=128, ctx=32768, 3 CTAs/SM ->
+// wave = 78): 8 CTAs 88 GB/s, 16 -> 151, 32-72 -> 256-263 (plateau), 80 CTAs = one wave + a 2-CTA tail -> 215, back to
+// ~260 from 112 CTAs. The heuristic picks 9 splits = 72 CTAs (263 GB/s). We pick the smallest split count whose efficiency is >= 0.85 x the best one (fewer
 // splits = less partial-output traffic); the same idea as FlashAttention-2's num_splits heuristic. A split never gets
 // fewer than kMinSplitTokens tokens, so the partial write + combine stay negligible next to the K/V stream.
 constexpr int kMinSplitTokens = 256;
