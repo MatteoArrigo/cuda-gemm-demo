@@ -18,7 +18,7 @@ BUILD="${BUILD:-/tmp/cuda_gemm_build_sm75}"
 QUICK="${QUICK:-0}"
 mkdir -p "$OUT"
 export REPO WORK OUT BUILD QUICK
-STEPS="$OUT/steps.tsv"; printf "step\tstatus\tseconds\tstart_utc\n" > "$STEPS"
+STEPS="$OUT/steps.tsv"; printf "step\tstatus\tseconds\tstart_local\n" > "$STEPS"
 
 pack() {
   local rc=$?
@@ -36,7 +36,7 @@ trap 'echo "== interrupted"; exit 130' INT TERM
 step() {
   local name="$1" tmo="$2"; shift 2
   echo "== [$name] $*"
-  local t0=$SECONDS ts; ts="$(date -u +%Y/%m/%d\ %H:%M:%S)"
+  local t0=$SECONDS ts; ts="$(date +%Y/%m/%d\ %H:%M:%S)"   # local time, like nvidia-smi timestamps in gpu_clocks.csv
   if declare -F "$1" >/dev/null; then   # a shell function: `timeout` needs a process, so run it in a child bash
     timeout --signal=INT --kill-after=30 "$tmo" bash -c "$(declare -f "$1"); $(printf '%q ' "$@")" > "$OUT/$name.log" 2>&1
   else
@@ -127,6 +127,16 @@ MAXB=$((512 << 20)); ITERS=20
 [ "$QUICK" = 1 ] && { MAXB=$((64 << 20)); ITERS=5; }
 step allreduce_n"$NG" 1800 "$AR" --ngpus "$NG" --dtype both --min-bytes 4096 --max-bytes $MAXB --iters $ITERS --warmup 5
 [ "$NG" -gt 1 ] && step allreduce_n1 900 "$AR" --ngpus 1     --dtype half --min-bytes 4096 --max-bytes $MAXB --iters $ITERS --warmup 5
+# The same FP16 sweep with NCCL's protocol pinned. The first run's curve had two regimes (below ~128 KB calls were
+# 1.7-3.3x cheaper than the large-message alpha-beta line), attributed to NCCL switching protocol by size, unverified.
+# If LL is the cheap one at small sizes and Simple the one that sets the large-message line, that explanation holds.
+# NCCL_DEBUG=INFO + NCCL_DEBUG_SUBSYS=TUNING in the unpinned run logs the protocol NCCL picks for each call.
+if [ "$NG" -gt 1 ]; then
+  for P in LL LL128 Simple; do
+    step allreduce_proto_${P}_n"$NG" 900 env NCCL_PROTO=$P "$AR" --ngpus "$NG" --dtype half --min-bytes 4096 --max-bytes $MAXB --iters $ITERS --warmup 5
+  done
+  step allreduce_tuning_n"$NG" 600 env NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=TUNING "$AR" --ngpus "$NG" --dtype half --min-bytes 4096 --max-bytes $((16 << 20)) --iters 2 --warmup 1
+fi
 
 # ---------------------------------------------------------------- 6. official nccl-tests (reference for our numbers)
 nccl_tests() {
@@ -148,18 +158,22 @@ fi
 # ---------------------------------------------------------------- 7. tensor-parallel MLP (1 GPU and NG GPUs)
 # Shapes: H=4096 / F=16384 (a 7B-class MLP with 4x expansion) at several token counts M, and one H=8192 / F=28672
 # (70B-class) shape. --ngpus 1 gives the same code path with p = 1 (all-reduce is a local no-op) as the baseline.
+# tp_mlp interleaves its modes (single, tp, serial/overlap/overlap_hp per chunk count) round by round, so GPU clock
+# drift hits them alike; chunks 16 was dropped (worst in every shape of the first run).
 if [ "$QUICK" = 1 ]; then SHAPES="1024,4096,16384"; else SHAPES="512,4096,16384 2048,4096,16384 8192,4096,16384 4096,8192,28672"; fi
 for s in $SHAPES; do
   IFS=, read -r M H F <<< "$s"
   for n in $NS; do
-    step "tp_mlp_n${n}_M${M}_H${H}_F${F}" 1800 "$TP" --ngpus "$n" --m "$M" --h "$H" --f "$F" --chunks 1,2,4,8,16 --iters 10 --warmup 3 \
+    step "tp_mlp_n${n}_M${M}_H${H}_F${F}" 1800 "$TP" --ngpus "$n" --m "$M" --h "$H" --f "$F" --chunks 1,2,4,8 --iters 10 --warmup 3 \
          --timeline "$OUT/timeline_n${n}_M${M}_H${H}_F${F}.csv"
   done
 done
 
 # ---------------------------------------------------------------- 8. Nsight Systems timeline of the overlapped TP MLP
-# nsys is not part of the Kaggle image: try the NVIDIA apt repository (the CUDA images ship it configured); if that
-# fails, the cudaEvent timelines written by --timeline above are the fallback (scripts/plot_multigpu.py draws them).
+# nsys was in the Kaggle image on 2026-12-03; if it is missing, try the NVIDIA apt repository, and if that fails the
+# cudaEvent timelines written by --timeline above are the fallback (scripts/plot_multigpu.py draws them).
+# The traced run interleaves single, tp, serial_4, overlap_4, overlap_hp_4 (INFO order= in nsys.log), which
+# scripts/nsys_tp_trace.py uses to label the iterations of the kernel trace.
 nsys_try() {
   if ! command -v nsys >/dev/null; then
     (apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nsight-systems-cli) || return 3
@@ -168,7 +182,7 @@ nsys_try() {
   command -v nsys || { ls -d /opt/nvidia/nsight-systems*/ 2>/dev/null; return 4; }
   nsys --version
   nsys profile -t cuda,nvtx,osrt --cuda-memory-usage=false -o "$OUT/tp_mlp_overlap" --force-overwrite true \
-       "$TP" --ngpus "$NG" --m 2048 --h 4096 --f 16384 --chunks 1,4 --iters 3 --warmup 1 --no-check
+       "$TP" --ngpus "$NG" --m 2048 --h 4096 --f 16384 --chunks 1,4 --iters 4 --warmup 1 --no-check
   nsys stats -r cuda_gpu_trace -f csv -o "$OUT/tp_mlp_overlap" "$OUT/tp_mlp_overlap.nsys-rep" || true
 }
 [ "$QUICK" = 1 ] || step nsys 1200 nsys_try

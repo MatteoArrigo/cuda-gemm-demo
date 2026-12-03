@@ -7,7 +7,7 @@ Only the multi-GPU programs are built there (`-DMULTIGPU_ONLY=ON`). The single-G
 
 ## What runs
 
-[`run_kaggle.sh`](run_kaggle.sh) performs these steps. Each step runs under `timeout` and logs to `<step>.log`. Its status, duration and start time (UTC) go to `steps.tsv`.
+[`run_kaggle.sh`](run_kaggle.sh) performs these steps. Each step runs under `timeout` and logs to `<step>.log`. Its status, duration and start time (local, like the timestamps in `gpu_clocks.csv`) go to `steps.tsv`.
 Times below are from the 2026-12-03 run:
 
 | step | what | time (full run) |

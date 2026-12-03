@@ -8,13 +8,20 @@
 //   Y = sum_r Y_r       : one all-reduce of M*H FP16 values (in place)
 // GELU is elementwise, so it commutes with the column split: that is why the column-then-row order needs one
 // all-reduce per MLP instead of two.
-// Modes (each timed with cudaEvents, max over ranks, median of `iters`):
+// Modes (each timed with cudaEvents, max over ranks, median of `iters`). The modes are INTERLEAVED: every round runs
+// each mode once, in a fixed order (printed as INFO order=...), so a drift in GPU clocks during the run hits every
+// mode alike (the first 2x T4 run timed the modes one after another and its totals could not rank them). Each RESULT
+// line also carries the median over rounds of same-round ratios: vs_single_paired = single / this, and for chunked
+// overlap modes vs_serial_paired = serial_C / this.
 //   single   : the whole MLP on GPU 0 (reference + 1-GPU time)
 //   tp       : chunks = 1, breakdown  gemm1+gelu | gemm2 | allreduce  on one stream
 //   serial_C : the row-parallel GEMM and the all-reduce split into C chunks along M, all on ONE stream (no overlap):
 //              isolates the cost of chunking (smaller GEMMs, more all-reduce launches)
 //   overlap_C: same C chunks, GEMM chunk on a compute stream, all-reduce chunk on a comm stream, cudaEvent edges:
 //              GEMM(i+1) runs while all-reduce(i) is in flight
+//   overlap_hp_C: as overlap_C, but the comm stream has the device's highest stream priority. In the first run's nsys
+//              trace each chunk's NCCL kernel started only when the NEXT GEMM chunk ended; with a higher-priority
+//              stream the block scheduler should prefer the NCCL kernel's CTAs over the queued GEMM's.
 // --check: TP result vs the single-GPU result (whole tensor) and vs an FP64 CPU reference on 16 sampled rows
 // (Z is rounded to FP16 on the GPU, as in any FP16 inference stack; the tolerance accounts for that).
 // --timeline: per-chunk start/end of every GEMM and all-reduce of the best overlap run, per rank and stream, from
@@ -40,7 +47,7 @@ static void gemm(cublasHandle_t h, cudaStream_t s, const __half* A, const __half
 static double gelu_d(double x) { return 0.5 * x * (1.0 + std::tanh(0.7978845608028654 * (x + 0.044715 * x * x * x))); }
 
 struct Rank {
-  cudaStream_t cs, ms;                 // compute stream, comm stream
+  cudaStream_t cs, ms, hs;             // compute stream, comm stream, high-priority comm stream
   cublasHandle_t cb;
   __half *X, *W1, *W2, *Z, *Y;
   std::vector<cudaEvent_t> ev;          // generic pool
@@ -76,6 +83,9 @@ int main(int argc, char** argv) {
   for (int r = 0; r < p; ++r) {
     mg.set(r); Rank& k = R[r];
     CUDA_CHECK(cudaStreamCreateWithFlags(&k.cs, cudaStreamNonBlocking)); CUDA_CHECK(cudaStreamCreateWithFlags(&k.ms, cudaStreamNonBlocking));
+    int prio_lo, prio_hi; CUDA_CHECK(cudaDeviceGetStreamPriorityRange(&prio_lo, &prio_hi));   // hi = numerically lowest
+    CUDA_CHECK(cudaStreamCreateWithPriority(&k.hs, cudaStreamNonBlocking, prio_hi));
+    if (r == 0) printf("INFO stream priority range: least=%d greatest=%d (overlap_hp uses %d)\n", prio_lo, prio_hi, prio_hi);
     CUBLAS_CHECK(cublasCreate(&k.cb));
     CUDA_CHECK(cudaMalloc(&k.X, (size_t)M * H * 2)); CUDA_CHECK(cudaMalloc(&k.W1, (size_t)H * Fp * 2));
     CUDA_CHECK(cudaMalloc(&k.W2, (size_t)Fp * H * 2)); CUDA_CHECK(cudaMalloc(&k.Z, (size_t)M * Fp * 2));
@@ -105,7 +115,8 @@ int main(int argc, char** argv) {
 
   // ---- the TP step; C chunks along M for the row-parallel GEMM + all-reduce; overlap or not ----
   // events per rank: ev[0] start, ev[1] after gemm1+gelu, ev[2] end; chunk c: ev[4+4c..] = gemm start/end, ar start/end
-  auto tp = [&](int C, bool overlap) {
+  auto tp = [&](int C, int ovmode) {                                       // 0 serial, 1 overlap, 2 overlap_hp
+    const bool overlap = ovmode != 0;
     const int mc = M / C;
     for (int r = 0; r < p; ++r) {
       mg.set(r); Rank& k = R[r];
@@ -120,20 +131,20 @@ int main(int argc, char** argv) {
         CUDA_CHECK(cudaEventRecord(k.ev[4 + 4 * c], k.cs));
         gemm(k.cb, k.cs, k.Z + (size_t)c * mc * Fp, k.W2, k.Y + (size_t)c * mc * H, mc, H, Fp, H);
         CUDA_CHECK(cudaEventRecord(k.ev[5 + 4 * c], k.cs));
-        if (overlap) CUDA_CHECK(cudaStreamWaitEvent(k.ms, k.ev[5 + 4 * c], 0));
+        if (overlap) CUDA_CHECK(cudaStreamWaitEvent(ovmode == 2 ? k.hs : k.ms, k.ev[5 + 4 * c], 0));
       }
       NCCL_CHECK(ncclGroupStart());                                        // all-reduce chunk c (in place)
       for (int r = 0; r < p; ++r) {
-        mg.set(r); Rank& k = R[r]; cudaStream_t s = overlap ? k.ms : k.cs;
+        mg.set(r); Rank& k = R[r]; cudaStream_t s = !overlap ? k.cs : ovmode == 2 ? k.hs : k.ms;
         CUDA_CHECK(cudaEventRecord(k.ev[6 + 4 * c], s));
         NCCL_CHECK(ncclAllReduce(k.Y + (size_t)c * mc * H, k.Y + (size_t)c * mc * H, (size_t)mc * H, ncclHalf, ncclSum, mg.comm[r], s));
       }
       NCCL_CHECK(ncclGroupEnd());
-      for (int r = 0; r < p; ++r) { mg.set(r); Rank& k = R[r]; CUDA_CHECK(cudaEventRecord(k.ev[7 + 4 * c], overlap ? k.ms : k.cs)); }
+      for (int r = 0; r < p; ++r) { mg.set(r); Rank& k = R[r]; CUDA_CHECK(cudaEventRecord(k.ev[7 + 4 * c], !overlap ? k.cs : ovmode == 2 ? k.hs : k.ms)); }
     }
     for (int r = 0; r < p; ++r) {
       mg.set(r); Rank& k = R[r];
-      if (overlap) { CUDA_CHECK(cudaEventRecord(k.ev[3], k.ms)); CUDA_CHECK(cudaStreamWaitEvent(k.cs, k.ev[3], 0)); }
+      if (overlap) { CUDA_CHECK(cudaEventRecord(k.ev[3], ovmode == 2 ? k.hs : k.ms)); CUDA_CHECK(cudaStreamWaitEvent(k.cs, k.ev[3], 0)); }
       CUDA_CHECK(cudaEventRecord(k.ev[2], k.cs));
     }
   };
@@ -142,7 +153,7 @@ int main(int argc, char** argv) {
   // ---- correctness ----
   const char* status = "NOCHECK"; double err_single = -1, err_cpu = -1;
   if (check) {
-    single(); tp(1, false); sync_all();
+    single(); tp(1, 0); sync_all();
     std::vector<__half> ys((size_t)M * H), yt((size_t)M * H);
     mg.set(0); CUDA_CHECK(cudaMemcpy(ys.data(), sY, ys.size() * 2, cudaMemcpyDeviceToHost));
     double e = 0, m = 0;
@@ -173,55 +184,72 @@ int main(int argc, char** argv) {
   // ---- timing ----
   auto med = [](std::vector<double> v) { std::sort(v.begin(), v.end()); return v[v.size() / 2]; };
   const double flops = 4.0 * M * H * F;                                     // two GEMMs, 2*M*H*F each
-  {
-    std::vector<double> t;
-    for (int i = 0; i < warmup + iters; ++i) {
-      mg.set(0); CUDA_CHECK(cudaEventRecord(R[0].ev[0], R[0].cs)); single(); CUDA_CHECK(cudaEventRecord(R[0].ev[2], R[0].cs));
-      sync_all(); if (i >= warmup) t.push_back(el(R[0].ev[0], R[0].ev[2]));
-    }
-    printf("RESULT mode=single ngpus=1 M=%d H=%d F=%d chunks=1 total_ms=%.3f tflops=%.2f\n", M, H, F, med(t), flops / (med(t) * 1e-3) / 1e12);
-  }
-  double best_ms = 1e30; int best_c = 1;
+  // configurations, in the order every round runs them
+  struct Cfg { int C, ov; const char* name; std::vector<double> tt, t1, t2, tar, t1n, t2n, tarn; };
+  std::vector<Cfg> cfgs;
+  cfgs.push_back({0, 0, "single"});
   for (int C : chunk_list) {
     if (M % C || (M / C) % 8) continue;
-    for (int ov = 0; ov < 2; ++ov) {
-      if (C == 1 && ov) continue;                                           // nothing to overlap with one chunk
-      std::vector<double> tt, t1, t2, tar, t1n, t2n, tarn;
-      for (int i = 0; i < warmup + iters; ++i) {
-        tp(C, ov); sync_all();
-        if (i < warmup) continue;
-        double tot = 0, g1 = 0, g2 = 0, ar = 0, g1n = 1e30, g2n = 1e30, arn = 1e30;
-        for (int r = 0; r < p; ++r) {
-          Rank& k = R[r];
-          tot = std::max(tot, el(k.ev[0], k.ev[2])); g1 = std::max(g1, el(k.ev[0], k.ev[1]));
-          double gs = 0, as = 0;
-          for (int c = 0; c < C; ++c) { gs += el(k.ev[4 + 4 * c], k.ev[5 + 4 * c]); as += el(k.ev[6 + 4 * c], k.ev[7 + 4 * c]); }
-          g2 = std::max(g2, gs); ar = std::max(ar, as);
-          g1n = std::min(g1n, el(k.ev[0], k.ev[1])); g2n = std::min(g2n, gs); arn = std::min(arn, as);
-        }
-        tt.push_back(tot); t1.push_back(g1); t2.push_back(g2); tar.push_back(ar);
-        t1n.push_back(g1n); t2n.push_back(g2n); tarn.push_back(arn);
+    if (C == 1) { cfgs.push_back({1, 0, "tp"}); continue; }
+    cfgs.push_back({C, 0, "serial"}); cfgs.push_back({C, 1, "overlap"}); cfgs.push_back({C, 2, "overlap_hp"});
+  }
+  printf("INFO order=");
+  for (size_t q = 0; q < cfgs.size(); ++q) printf("%s%s%d", q ? "," : "", cfgs[q].name, cfgs[q].C);
+  printf(" rounds=%d warmup_rounds=%d (each round runs every configuration once, in this order)\n", iters, warmup);
+  for (int it = 0; it < warmup + iters; ++it) {
+    for (Cfg& g : cfgs) {
+      if (g.C == 0) {
+        mg.set(0); CUDA_CHECK(cudaEventRecord(R[0].ev[0], R[0].cs)); single(); CUDA_CHECK(cudaEventRecord(R[0].ev[2], R[0].cs));
+        sync_all(); if (it >= warmup) g.tt.push_back(el(R[0].ev[0], R[0].ev[2]));
+        continue;
       }
-      const double T = med(tt);
-      // Component columns, each the median over iterations of a per-iteration max (or min) over ranks:
-      //   gemm1_gelu_ms / gemm2_ms     : the slower rank;  *_min_ms: the faster rank (shows GPU-speed asymmetry)
-      //   allreduce_ms                 : sum of per-chunk all-reduce spans, max over ranks. A span starts when that rank
-      //                                  reaches the collective, so the rank that arrives first also counts the time it
-      //                                  waits for the other one: this is NOT the transfer time, and the columns do not
-      //                                  add up to total_ms (Kaggle 2x T4 run, docs/multi_gpu.md).
-      //   allreduce_min_ms             : the same, min over ranks: the last rank to arrive waits least, so this is the
-      //                                  closer measure of the communication itself (in overlap mode it still includes
-      //                                  slowdown from sharing the SMs with the GEMM).
-      printf("RESULT mode=%s ngpus=%d M=%d H=%d F=%d chunks=%d total_ms=%.3f gemm1_gelu_ms=%.3f gemm2_ms=%.3f allreduce_ms=%.3f "
-             "gemm1_gelu_min_ms=%.3f gemm2_min_ms=%.3f allreduce_min_ms=%.3f allreduce_bytes=%zu tflops=%.2f\n",
-             C == 1 ? "tp" : (ov ? "overlap" : "serial"), p, M, H, F, C, T, med(t1), med(t2), med(tar), med(t1n), med(t2n),
-             med(tarn), (size_t)M * H * 2, flops / (T * 1e-3) / 1e12);
-      fflush(stdout);
-      if (ov && T < best_ms) { best_ms = T; best_c = C; }
+      tp(g.C, g.ov); sync_all();
+      if (it < warmup) continue;
+      double tot = 0, g1 = 0, g2 = 0, ar = 0, g1n = 1e30, g2n = 1e30, arn = 1e30;
+      for (int r = 0; r < p; ++r) {
+        Rank& k = R[r];
+        tot = std::max(tot, el(k.ev[0], k.ev[2])); g1 = std::max(g1, el(k.ev[0], k.ev[1]));
+        double gs = 0, as = 0;
+        for (int c = 0; c < g.C; ++c) { gs += el(k.ev[4 + 4 * c], k.ev[5 + 4 * c]); as += el(k.ev[6 + 4 * c], k.ev[7 + 4 * c]); }
+        g2 = std::max(g2, gs); ar = std::max(ar, as);
+        g1n = std::min(g1n, el(k.ev[0], k.ev[1])); g2n = std::min(g2n, gs); arn = std::min(arn, as);
+      }
+      g.tt.push_back(tot); g.t1.push_back(g1); g.t2.push_back(g2); g.tar.push_back(ar);
+      g.t1n.push_back(g1n); g.t2n.push_back(g2n); g.tarn.push_back(arn);
     }
   }
+  // same-round ratio, median over rounds
+  auto paired = [&](const std::vector<double>& num, const std::vector<double>& den) {
+    std::vector<double> q; for (size_t i = 0; i < num.size() && i < den.size(); ++i) q.push_back(num[i] / den[i]); return med(q);
+  };
+  const Cfg& sg = cfgs[0];
+  printf("RESULT mode=single ngpus=1 M=%d H=%d F=%d chunks=1 total_ms=%.3f tflops=%.2f\n", M, H, F, med(sg.tt),
+         flops / (med(sg.tt) * 1e-3) / 1e12);
+  double best_ms = 1e30; int best_c = 1, best_ov = 1;
+  for (const Cfg& g : cfgs) {
+    if (g.C == 0) continue;
+    const double T = med(g.tt);
+    double vs_serial = 0;
+    if (g.ov) for (const Cfg& h : cfgs) if (h.C == g.C && h.ov == 0) vs_serial = paired(h.tt, g.tt);
+    // Component columns, each the median over rounds of a per-round max (or min) over ranks:
+    //   gemm1_gelu_ms / gemm2_ms     : the slower rank;  *_min_ms: the faster rank (shows GPU-speed asymmetry)
+    //   allreduce_ms                 : sum of per-chunk all-reduce spans, max over ranks. A span starts when that rank
+    //                                  reaches the collective, so the rank that arrives first also counts the time it
+    //                                  waits for the other one: this is NOT the transfer time, and the columns do not
+    //                                  add up to total_ms (first Kaggle 2x T4 run, docs/multi_gpu.md).
+    //   allreduce_min_ms             : the same, min over ranks: the last rank to arrive waits least, so this is the
+    //                                  closer measure of the communication itself (in overlap mode it still includes
+    //                                  slowdown from sharing the SMs with the GEMM).
+    printf("RESULT mode=%s ngpus=%d M=%d H=%d F=%d chunks=%d total_ms=%.3f gemm1_gelu_ms=%.3f gemm2_ms=%.3f allreduce_ms=%.3f "
+           "gemm1_gelu_min_ms=%.3f gemm2_min_ms=%.3f allreduce_min_ms=%.3f allreduce_bytes=%zu tflops=%.2f "
+           "vs_single_paired=%.4f vs_serial_paired=%.4f\n",
+           g.name, p, M, H, F, g.C, T, med(g.t1), med(g.t2), med(g.tar), med(g.t1n), med(g.t2n), med(g.tarn),
+           (size_t)M * H * 2, flops / (T * 1e-3) / 1e12, paired(sg.tt, g.tt), vs_serial);
+    fflush(stdout);
+    if (g.ov && T < best_ms) { best_ms = T; best_c = g.C; best_ov = g.ov; }
+  }
   if (!timeline.empty() && best_ms < 1e30) {                                // timeline of the best overlap configuration
-    tp(best_c, true); sync_all();
+    tp(best_c, best_ov); sync_all();
     FILE* f = fopen(timeline.c_str(), "w");
     fprintf(f, "rank,stream,op,chunk,start_ms,end_ms\n");
     for (int r = 0; r < p; ++r) {
@@ -233,7 +261,7 @@ int main(int argc, char** argv) {
       }
     }
     fclose(f);
-    printf("INFO timeline (chunks=%d) -> %s\n", best_c, timeline.c_str());
+    printf("INFO timeline (chunks=%d mode=%s) -> %s\n", best_c, best_ov == 2 ? "overlap_hp" : "overlap", timeline.c_str());
   }
   return strcmp(status, "FAIL") ? 0 : 1;
 }
