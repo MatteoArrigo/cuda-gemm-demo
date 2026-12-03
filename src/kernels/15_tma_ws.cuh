@@ -43,8 +43,11 @@ __device__ __forceinline__ void mbar_wait(uint64_t* b, uint32_t phase) {
   asm volatile("{\n .reg .pred p;\n W_%=:\n mbarrier.try_wait.parity.shared::cta.b64 p, [%0], %1;\n @!p bra W_%=;\n}\n"
                ::"r"(saddr(b)), "r"(phase) : "memory");
 }
+// Destination state space .shared::cta (PTX ISA 8.6+), not .shared::cluster: this kernel is launched without a cluster,
+// and with ::cluster ptxas guards every TMA issue with a CTA-id check plus a cold-path call (30 extra CALL/STL SASS
+// instructions, found by scripts/sass_report.py). With ::cta the producer path is just UTMALDG.
 __device__ __forceinline__ void tma_2d(void* dst, const CUtensorMap* map, int c0, int c1, uint64_t* bar) {
-  asm volatile("cp.async.bulk.tensor.2d.shared::cluster.global.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
+  asm volatile("cp.async.bulk.tensor.2d.shared::cta.global.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
                ::"r"(saddr(dst)), "l"(map), "r"(c0), "r"(c1), "r"(saddr(bar)) : "memory");
 }
 

@@ -1,0 +1,22 @@
+# void k14::k14_cute_gemm<k14::Cfg<256, 128, 32, 64, 64, 3> >(cutlass::half_t const*, cutlass::half_t const*, float*, int, int, int, float, float)
+# headline instruction: LDSM
+/*13b0*/                   IADD.64 R166, R166, 0x40                                                &req={1}                   ?trans7;
+/*13c0*/              @!P0 LDGSTS.E.BYPASS.LTC128B.128 [R171+0x10000], desc[UR12][R174.64]         &rd=0x2                    ?trans8;
+/*13d0*/              @!P0 LDGSTS.E.BYPASS.LTC128B.128 [R171+0x11000], desc[UR12][R172.64]         &rd=0x2                    ?trans1;
+/*13e0*/                   ISETP.NE.AND P0, PT, R165, RZ, PT                                                                  ?trans7;
+/*13f0*/                   LDSM.16.M88.4 R132, [R155+UR6+-0x800]                                                              ?trans8;
+/*1400*/                   LDSM.16.MT88.4 R136, [R3+UR7]                                           &wr=0x1                    ?trans8;
+/*1410*/                   LDSM.16.M88.4 R140, [R155+UR6+-0x400]                                   &wr=0x3                    ?trans8;
+/*1420*/                   LDSM.16.M88.4 R144, [R155+UR6]                                          &wr=0x4                    ?trans8;
+/*1430*/                   LDSM.16.M88.4 R148, [R155+UR6+0x400]                                    &wr=0x5                    ?trans8;
+/*1440*/                   LDGDEPBAR                                                               &wr=0x0                    ?trans1;
+/*1450*/                   HMMA.16816.F32 R4, R132, R136.reuse, R4                                 &req={1}                   ?trans11;
+/*1460*/                   @!UPT UIADD3 URZ, UPT, UPT, URZ, URZ, URZ                                                          ?trans5;
+/*1470*/                   HMMA.16816.F32 R8, R140, R136.reuse, R8                                 &req={3}                   ?trans11;
+/*1480*/                   @!UPT UIADD3 URZ, UPT, UPT, URZ, URZ, URZ                                                          ?trans5;
+/*1490*/                   HMMA.16816.F32 R12, R144, R136.reuse, R12                               &req={4}                   ?trans11;
+/*14a0*/                   @!UPT UIADD3 URZ, UPT, UPT, URZ, URZ, URZ                                                          ?trans5;
+/*14b0*/                   HMMA.16816.F32 R16, R148, R136, R16                                     &req={5}                   ?trans8;
+/*14c0*/                   IADD3 R137, PT, PT, R3, UR7, RZ                                                                    ?trans4;
+/*14d0*/                   IADD3 R154, PT, PT, R137, R0, RZ                                                                   ?trans4;
+/*14e0*/                   HMMA.16816.F32 R20, R148, R138.reuse, R20                                                          ?trans11;

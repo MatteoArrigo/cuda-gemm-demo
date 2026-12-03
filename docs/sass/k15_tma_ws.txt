@@ -1,0 +1,22 @@
+# k15::k15_tma_ws(CUtensorMap_st, CUtensorMap_st, float*, int, int, int, float, float)
+# headline instruction: UTMALDG
+/*04c0*/                   PLOP3.LUT P0, PT, PT, PT, PT, 0x80, 0x8                                                            ?WAIT7_END_GROUP;
+/*04d0*/                   UIADD3 UR10, UPT, UPT, UR4, -0x40, URZ                                                             ?trans2;
+/*04e0*/                   UIADD3 UR9, UPT, UPT, UR8, 0x18000, URZ                                 &req={1}                   ?WAIT12_END_GROUP;
+/*04f0*/               @P0 ELECT P2, URZ, PT                                                                                  ?trans1;
+/*0500*/                   UTMALDG.2D [UR8], [UR6]                                                 &req={2} &rd=0x1           ?WAIT12_END_GROUP;
+/*0510*/               @P2 PLOP3.LUT P0, PT, P2, PT, PT, 0x8, 0x80                                                            ?trans2;
+/*0520*/                   PLOP3.LUT P2, PT, PT, PT, PT, 0x8, 0x80                                                            ?WAIT11_END_GROUP;
+/*0530*/               @P0 BRA.U.ANY 0x4f0                                                         &req={1}                   ?trans5;
+/*0540*/                   IADD.64 R14, R12, 0x80                                                  &req={0}                   ?trans2;
+/*0550*/                   UIADD3 UR4, UPT, UPT, UR8, 0x10000, URZ                                                            ?trans1;
+/*0560*/                   R2UR UR6, R4                                                                                       ?trans2;
+/*0570*/                   R2UR UR12, R14                                                                                     ?trans2;
+/*0580*/                   R2UR UR13, R15                                                                                     ?trans2;
+/*0590*/                   PLOP3.LUT P0, PT, PT, PT, PT, 0x80, 0x8                                                            ?WAIT13_END_GROUP;
+/*05a0*/               @P0 ELECT P2, URZ, PT                                                                                  ?trans1;
+/*05b0*/                   UMOV UR5, UR9                                                                                      ?trans1;
+/*05c0*/                   UMOV UR7, UR10                                                                                     ?trans2;
+/*05d0*/                   UTMALDG.2D [UR4], [UR12]                                                &rd=0x0                    ?trans9;
+/*05e0*/               @P2 PLOP3.LUT P0, PT, P2, PT, PT, 0x8, 0x80                                                            ?WAIT2_END_GROUP;
+/*05f0*/                   PLOP3.LUT P2, PT, PT, PT, PT, 0x8, 0x80                                                            ?WAIT11_END_GROUP;

@@ -1,22 +1,22 @@
-# void k10_mma<256, 128, 32, 64, 64, 3>(__half const*, __half const*, float*, int, int, int, float, float)
+# void k10_mma<256, 128, 32, 64, 64, 3, false, 0, 0>(__half const*, __half const*, float*, float const*, int, int, int, float, float, __half*, __half const*, __half const*)
 # headline instruction: LDSM
-/*1450*/                   LDGSTS.E.BYPASS.128 [R23+0x8000], desc[UR10][R12.64]                   &rd=0x2                  ?trans4;
-/*1460*/                   LDGSTS.E.BYPASS.128 [R33+0x10000], desc[UR10][R14.64]                  &rd=0x2                  ?trans4;
-/*1470*/                   LDGSTS.E.BYPASS.128 [R5+0x10000], desc[UR10][R16.64]                   &rd=0x2                  ?trans2;
-/*1480*/                   LEA R174, R174, R27.reuse, 0x4                                                                  ?trans1;
-/*1490*/                   LDSM.16.M88.4 R104, [R18]                                                                       ?trans1;
-/*14a0*/                   LOP3.LUT R175, R171, 0x33c0, R30, 0xf8, !PT                                                     ?trans2;
-/*14b0*/                   LEA R172, R172, R27.reuse, 0x4                                                                  ?trans1;
-/*14c0*/                   LDSM.16.MT88.4 R20, [R174+UR6+0xc000]                                  &req={2} &wr=0x1         ?trans1;
-/*14d0*/                   LEA R170, R170, R27, 0x4                                                                        ?trans2;
-/*14e0*/                   IADD3 R24, PT, PT, R24, 0x2, RZ                                                                 ?trans1;
-/*14f0*/                   LDSM.16.M88.4 R72, [R175+UR6+0x400]                                    &wr=0x2                  ?trans1;
-/*1500*/                   IADD3 R168, PT, PT, -R0, 0x1, RZ                                                                ?WAIT2_END_GROUP;
-/*1510*/                   LEA.HI R160, R3, 0x20, RZ, 0x1c                                                                 ?trans1;
-/*1520*/                   LDSM.16.M88.4 R8, [R175+UR6+0x800]                                     &wr=0x3                  ?trans1;
-/*1530*/                   LOP3.LUT R24, R24, R25, RZ, 0x3c, !PT                                                           ?trans1;
-/*1540*/                   ISETP.NE.AND P0, PT, R168, RZ, PT                                                               ?trans2;
-/*1550*/                   LDSM.16.M88.4 R4, [R175+UR6+0xc00]                                     &wr=0x4                  ?trans1;
-/*1560*/                   SHF.L.U32 R169, R24, 0x4, RZ                                                                    ?WAIT3_END_GROUP;
-/*1570*/                   LDSM.16.MT88.4 R32, [R172+UR6+0xc000]                                  &wr=0x5                  ?trans1;
-/*1580*/                   IADD3 R176, PT, PT, R156, UR6, R169                                                             ?trans2;
+/*14d0*/                   LDGSTS.E.BYPASS.128 [R23+0x8000], desc[UR10][R12.64+0x80]               &rd=0x2                    ?trans4;
+/*14e0*/                   LDGSTS.E.BYPASS.128 [R29+0x10000], desc[UR10][R14.64]                   &rd=0x2                    ?trans4;
+/*14f0*/                   LDGSTS.E.BYPASS.128 [R9+0x10000], desc[UR10][R4.64]                     &rd=0x2                    ?trans2;
+/*1500*/                   LEA R176, R176, R27.reuse, 0x4                                                                     ?trans1;
+/*1510*/                   LDSM.16.M88.4 R104, [R22]                                                                          ?trans1;
+/*1520*/                   LEA R170, R170, R27.reuse, 0x4                                                                     ?trans1;
+/*1530*/                   IMAD.WIDE R184, R37, 0x40, R2                                                                      ?trans1;
+/*1540*/                   LEA R168, R168, R27, 0x4                                                                           ?trans1;
+/*1550*/                   LDSM.16.MT88.4 R140, [R178+UR6+0xc000]                                  &wr=0x1                    ?trans1;
+/*1560*/                   LOP3.LUT R177, R169, 0x33c0, R30, 0xf8, !PT                                                        ?trans2;
+/*1570*/                   IADD3 R24, PT, PT, R24, 0x2, RZ                                                                    ?trans1;
+/*1580*/                   LDSM.16.MT88.4 R16, [R176+UR6+0xc000]                                   &req={2} &wr=0x2           ?trans4;
+/*1590*/                   LDSM.16.MT88.4 R32, [R170+UR6+0xc000]                                   &wr=0x3                    ?trans1;
+/*15a0*/                   LOP3.LUT R24, R24, R25, RZ, 0x3c, !PT                                                              ?WAIT3_END_GROUP;
+/*15b0*/                   LDSM.16.MT88.4 R180, [R168+UR6+0xc000]                                  &wr=0x4                    ?trans1;
+/*15c0*/                   SHF.L.U32 R163, R24, 0x4, RZ                                                                       ?WAIT3_END_GROUP;
+/*15d0*/                   LDSM.16.M88.4 R72, [R177+UR6+0x400]                                     &wr=0x5                    ?trans1;
+/*15e0*/                   IADD3 R172, PT, PT, R38, UR6, R163                                                                 ?trans2;
+/*15f0*/                   LOP3.LUT R171, R163, 0x33c0, R30, 0xf8, !PT                                                        ?trans1;
+/*1600*/                   LDSM.16.M88.4 R8, [R177+UR6+0x800]                                      &wr=0x2                    ?trans4;
