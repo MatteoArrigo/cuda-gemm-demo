@@ -18,7 +18,7 @@ reference, profiled with Nsight Compute, and benchmarked against **cuBLAS, CUTLA
 | **Paged-KV decode attention** (GQA, flash-decoding split-K, Tensor Core variant) | reads the paged cache directly at 79–93 % of DRAM copy bandwidth; **within ±5 % of PyTorch's cuDNN SDPA in most configs** (which needs a contiguous cache: gather + SDPA = **5.4× slower**, median) | [docs/memory_bound.md](docs/memory_bound.md) |
 | **W4A16 / W8A16 GEMV** (INT4 g128, FP8 per-channel, Tensor Cores, pre-shuffled weights) | **2.3–2.9× faster than cuBLAS FP16 at batch 1** (W4), 1.5–1.6× (FP8); ncu explains the batch-16 limit | [docs/memory_bound.md](docs/memory_bound.md) |
 | **Kernel 10 in CuTe, and with TMA + mbarrier + warp specialisation** | CuTe: layouts proven identical (0 / 118,784 offsets differ), same SASS mix, no cost; TMA version: **−22 % cycles vs kernel 10, tensor pipe 94 % (CUTLASS 95 %)**, 1.17–1.24× free-running | [docs/cute_gemm.md](docs/cute_gemm.md) |
-| **Multi-GPU** (NCCL all-reduce busbw, Megatron TP MLP, compute/comm overlap) | Kaggle 2× T4 package + α-β model; results in [docs/multi_gpu.md](docs/multi_gpu.md) once the Kaggle run is ingested | [kaggle/](kaggle/) |
+| **Multi-GPU** (NCCL all-reduce busbw, Megatron TP MLP, compute/comm overlap), on Kaggle 2× T4 | all-reduce **matches nccl-tests (0.98–1.04× at ≥ 16 MB), 7.5 GB/s busbw** over PCIe without P2P; TP MLP 1.5–2.1× one GPU; nsys: overlap **−6 %** at equal clocks, and why not more | [docs/multi_gpu.md](docs/multi_gpu.md) |
 | **Correctness** | every kernel gated by an independent **FP64 CPU reference** (not just "matches cuBLAS"); ragged shapes, fuzzed tile configs | [correctness](docs/correctness.md) |
 
 ## What is in the repo
@@ -161,12 +161,31 @@ The metric here is **% of the measured DRAM copy bandwidth** (328 GB/s), not FLO
   against the single-GPU result and an FP64 CPU reference, timed serial and chunked, with **GEMM/all-reduce overlap
   on separate streams**, and writes a per-chunk timeline.
 
-The development machine has one GPU, so the measurements run on Kaggle's free **2× T4**:
-[`kaggle/run_kaggle.sh`](kaggle/run_kaggle.sh) does environment discovery, the sm_75 build, smoke tests, nccl-tests
-as a reference, the TP sweep and an nsys attempt, with per-step timeouts and a results tarball on exit.
-[`scripts/alpha_beta_model.py`](scripts/alpha_beta_model.py) fits α-β to the measured all-reduce, checks it against
-the measured TP times, and extrapolates to 8× H100, clearly labelled **MODEL, not measured**. Method, steps and
-results: [docs/multi_gpu.md](docs/multi_gpu.md), [kaggle/README.md](kaggle/README.md).
+The development machine has one GPU, so the measurements run on Kaggle's free **2× T4**.
+[`kaggle/run_kaggle.sh`](kaggle/run_kaggle.sh) runs, unattended, with per-step timeouts and a results tarball on
+exit: environment discovery, the sm_75 build, smoke tests, nccl-tests as a reference, the TP sweep and nsys. Results
+(PCIe Gen3, no peer-to-peer, NCCL through host memory; [docs/multi_gpu.md](docs/multi_gpu.md)):
+
+* **All-reduce:**
+  * every size checked exactly;
+  * our timing overlays nccl-tests (time ratio 0.98–1.04 at ≥ 16 MB);
+  * plateau 7.50 GB/s busbw (FP16).
+* **α-β fit:**
+  * The curve has two regimes, so one line misfits by 49 %.
+  * Fitted on ≥ 1 MiB: α = 72 µs, B = 7.49 GB/s, within 2.3 % from 128 KB up.
+* **TP MLP:** all shapes pass; 1.5–2.1× faster than one GPU.
+  * The two T4s' speeds drifted during the run: the same GEMM ran 1.5× apart on the two cards.
+  * So the totals do not rank the modes, and values above 2× are a slow baseline, not super-linear scaling.
+* **Overlap (Nsight Systems, iterations at equal GPU speed):** 15.58 → 14.64 ms (−6 %). It hides 1.4 of 2.5 ms of
+  communication, but:
+  * the GEMMs running beside NCCL slow by 15 %;
+  * each chunk's NCCL kernel starts only when the *next* GEMM chunk ends.
+
+  Next: a high-priority communication stream.
+* **α-β model (MODEL, not measured):** fitted on these numbers, then extrapolated to 8× H100 under stated assumptions
+  ([`scripts/alpha_beta_model.py`](scripts/alpha_beta_model.py)).
+
+![nsys trace: serial vs overlapped TP MLP](docs/img/tp_nsys_trace.png)
 
 ## How to trust the numbers
 * **Measured ceilings, not datasheets**: FP32 16.7, FP16 `mma` 72.8, FP8 `mma` up to 109 TFLOPS, DRAM 328 GB/s ([`scripts/peaks.cu`](scripts/peaks.cu)).
@@ -202,7 +221,7 @@ build-sm120/norm --impl fused --t 4096 --h 4096 --check                         
 build-sm120/gemm --kernel 15 --size 4096 --check && build-sm120/tma_probe && build-sm120/cute_swizzle_check
 python3 bench/run_decode.py && python3 bench/run_gemv_norm.py && scripts/profile_memory_bound.sh   # memory-bound sweeps + ncu
 python3 scripts/roofline_memory_bound.py                                                          # -> docs/img/roofline_memory_bound.png
-# multi-GPU: see kaggle/README.md (Kaggle 2x T4), then scripts/ingest_kaggle.py <tarball>
+# multi-GPU: see kaggle/README.md (Kaggle 2x T4); then ingest_kaggle.py <tarball>, plot_multigpu.py, nsys_tp_trace.py, alpha_beta_model.py
 ```
 
 ## Limits and next steps
@@ -217,6 +236,11 @@ python3 scripts/roofline_memory_bound.py                                        
 * **Hopper features:** this part (sm_120) has TMA and mbarriers but no `wgmma` / `tcgen05`, so kernel 15 is half of a
   Hopper mainloop ([port notes](docs/hopper_blackwell_port.md)). Next: persistent stream-K scheduling, TMA multicast
   across a cluster (measure first: kernel 10 is not L2-bound here).
-* **Multi-GPU** results come from 2× T4 over PCIe. The H100 numbers are a labelled model, not a measurement.
+* **Multi-GPU:**
+  * one Kaggle run on 2× T4 over PCIe (no P2P);
+  * modes ran one after another while the GPUs' speeds drifted. Next run: interleave the modes; the clock log is
+    already in the script;
+  * the overlap starts NCCL one chunk late. Next: a high-priority comm stream;
+  * the H100 numbers are a labelled model, not a measurement.
 
 *Reference ideas: S. Boehm's matmul walkthrough (progression of ideas), NVIDIA CUTLASS docs, FlashAttention 1/2 papers; all code here written independently.*

@@ -2,7 +2,7 @@
 """Plots for the multi-GPU part, from the CSVs written by scripts/ingest_kaggle.py (measured data only).
 
   docs/img/allreduce_busbw.png  : all-reduce busbw (and algbw) vs message size, ours vs nccl-tests, FP16 / FP32
-  docs/img/tp_mlp.png           : TP MLP time per shape: 1 GPU, TP serial (stacked breakdown), best chunked serial,
+  docs/img/tp_mlp.png           : TP MLP speed-up over 1 GPU per shape (totals): one all-reduce, best chunked serial,
                                   best chunked overlap
   docs/img/tp_timeline.png      : per-rank compute / comm stream timeline of the best overlap run (cudaEvent stamps)
 """
@@ -52,33 +52,34 @@ if ar:
     fig.tight_layout(); fig.savefig("docs/img/allreduce_busbw.png", dpi=140); print("wrote docs/img/allreduce_busbw.png")
 
 # ---------------------------------------------------------------- TP MLP
+# Totals only. The per-component columns (gemm1_gelu_ms, gemm2_ms, allreduce_ms) are each a max over ranks, taken
+# separately, and allreduce_ms includes the time the first rank to arrive waits for the other: they do not add up to
+# total_ms and are not stacked here (docs/multi_gpu.md).
 tp = read("results/kaggle_tp_mlp.csv")
 if tp:
     shapes = sorted({(int(r["M"]), int(r["H"]), int(r["F"])) for r in tp}, key=lambda s: (s[1], s[0]))
     ng = max(int(r["ngpus"]) for r in tp)
     fig, ax = plt.subplots(figsize=(max(7, 2.4 * len(shapes)), 4.5))
-    w = 0.2
+    w = 0.27
     for i, (M, H, F) in enumerate(shapes):
-        rs = [r for r in tp if (int(r["M"]), int(r["H"]), int(r["F"])) == (M, H, F)]
-        single = [float(r["total_ms"]) for r in rs if r["mode"] == "single"]
-        tps = [r for r in rs if r["mode"] == "tp" and int(r["ngpus"]) == ng]
-        ser = [r for r in rs if r["mode"] == "serial" and int(r["ngpus"]) == ng]
-        ov = [r for r in rs if r["mode"] == "overlap" and int(r["ngpus"]) == ng]
-        base = single[0] if single else None
-        if base: ax.bar(i - 1.5 * w, base, w, color="gray", label="1 GPU" if i == 0 else None)
-        if tps:
-            t = tps[0]; g1, g2, a = float(t["gemm1_gelu_ms"]), float(t["gemm2_ms"]), float(t["allreduce_ms"])
-            ax.bar(i - 0.5 * w, g1, w, color="C0", label="TP: GEMM1+GELU" if i == 0 else None)
-            ax.bar(i - 0.5 * w, g2, w, bottom=g1, color="C1", label="TP: GEMM2" if i == 0 else None)
-            ax.bar(i - 0.5 * w, a, w, bottom=g1 + g2, color="C3", label="TP: all-reduce" if i == 0 else None)
-        for j, (lst, col, name) in enumerate([(ser, "C4", "chunked, serial"), (ov, "C2", "chunked, overlapped")]):
-            if lst:
-                b = min(lst, key=lambda r: float(r["total_ms"]))
-                ax.bar(i + (0.5 + j) * w, float(b["total_ms"]), w, color=col, label=f"best {name}" if i == 0 else None)
-                ax.text(i + (0.5 + j) * w, float(b["total_ms"]), f"C={b['chunks']}", ha="center", va="bottom", fontsize=7)
+        rs = [r for r in tp if (int(r["M"]), int(r["H"]), int(r["F"])) == (M, H, F) and f"_n{ng}_" in r["log"]]
+        single = next((float(r["total_ms"]) for r in rs if r["mode"] == "single"), None)
+        if not single: continue
+        groups = [([r for r in rs if r["mode"] == "tp"], "C0", "TP, one all-reduce"),
+                  ([r for r in rs if r["mode"] == "serial"], "C4", "TP chunked, serial (best C)"),
+                  ([r for r in rs if r["mode"] == "overlap"], "C2", "TP chunked, overlapped (best C)")]
+        for j, (lst, col, name) in enumerate(groups):
+            if not lst: continue
+            b = min(lst, key=lambda r: float(r["total_ms"])); sp = single / float(b["total_ms"])
+            x = i + (j - 1) * w
+            ax.bar(x, sp, w, color=col, label=name if i == 0 else None)
+            ax.text(x, sp, f"{sp:.2f}" + (f"\nC={b['chunks']}" if b["mode"] != "tp" else ""), ha="center", va="bottom", fontsize=7)
+        ax.text(i, 0.05, f"1 GPU: {single:.1f} ms", ha="center", fontsize=7, color="white")
+    ax.axhline(ng, color="k", ls=":", lw=1, label=f"{ng}x (linear)")
     ax.set_xticks(range(len(shapes)), [f"M={M}\nH={H} F={F}" for M, H, F in shapes], fontsize=8)
-    ax.set_ylabel("ms per MLP forward"); ax.set_title(f"Tensor-parallel MLP on {ng} GPUs (measured)")
-    ax.grid(True, axis="y", alpha=.3); ax.legend(fontsize=8)
+    ax.set_ylabel(f"speed-up vs 1 GPU in the same process"); ax.set_ylim(0, ng * 1.45)
+    ax.set_title(f"Tensor-parallel MLP on {ng}x T4 (measured; the GPUs' speeds drifted during the run, see docs)", fontsize=9)
+    ax.grid(True, axis="y", alpha=.3); ax.legend(fontsize=8, loc="upper center", ncol=4)
     fig.tight_layout(); fig.savefig("docs/img/tp_mlp.png", dpi=140); print("wrote docs/img/tp_mlp.png")
 
 # ---------------------------------------------------------------- timeline (largest GPU count, M=2048 if present)

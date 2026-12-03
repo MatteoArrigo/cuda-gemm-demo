@@ -7,8 +7,11 @@ then used to extrapolate to 8x H100. The extrapolation is a MODEL, NOT A MEASURE
 1. FIT (from measured data). Ring all-reduce over n ranks: every rank sends S = 2 (n-1)/n * bytes, so
        t(bytes) = alpha + S / B_bus
    alpha = fixed cost per call (launch + synchronisation + per-step latency), B_bus = asymptotic bus bandwidth
-   (what nccl-tests calls busbw). Fitted by least squares on the RELATIVE error (weights 1/t^2), so that the small,
-   latency-bound messages count as much as the large ones.
+   (what nccl-tests calls busbw). Fitted by least squares on the RELATIVE error (weights 1/t^2).
+   One straight line does not fit the measured 2x T4 curve: below ~128 KB the calls are much cheaper than the
+   large-message line predicts (a different regime, consistent with NCCL switching protocol by size; not verified,
+   NCCL_PROTO was not pinned). So the fit used downstream is over sizes >= --min-bytes (default 1 MiB), the
+   all-size fit is printed for comparison, and every size's residual is listed.
 2. CHECK (model vs measurement, same machine). For each measured TP MLP shape:
        serial   : T = t_gemm1 + t_gemm2 + t_ar(M H 2)                          (all measured but t_ar from the fit)
        overlap_C: two-stage pipeline of C chunks, T = t_gemm1 + g + (C-1) max(g, a) + a, g = t_gemm2(C)/C, a = t_ar(M H 2 / C)
@@ -53,7 +56,7 @@ def main():
     ap.add_argument("--ar", default="results/kaggle_allreduce.csv")
     ap.add_argument("--tp", default="results/kaggle_tp_mlp.csv")
     ap.add_argument("--dtype", default="half")
-    ap.add_argument("--min-bytes", type=int, default=0, help="fit only sizes >= this")
+    ap.add_argument("--min-bytes", type=int, default=1 << 20, help="fit only sizes >= this (large-message regime)")
     ap.add_argument("--gemm-eff", default="0.5,0.7", help="ASSUMED fraction of H100 dense FP16 peak reached by the GEMMs")
     ap.add_argument("--hbm-eff", type=float, default=0.8, help="ASSUMED fraction of HBM bandwidth when the GEMM is weight-bound")
     ap.add_argument("--bus-eff", default="0.7,0.85", help="ASSUMED NCCL busbw as a fraction of 450 GB/s NVLink per direction")
@@ -63,16 +66,24 @@ def main():
 
     # ------------------------------------------------------------ 1. fit
     ar = [r for r in read(a.ar) if r["source"] == "ours" and r["dtype"] == a.dtype and int(r["ngpus"]) > 1
-          and not r["status"].startswith("FAIL") and int(r["bytes"]) >= a.min_bytes]
+          and not r["status"].startswith("FAIL")]
     if not ar:
         raise SystemExit(f"no multi-GPU all-reduce rows in {a.ar}: run kaggle/run_kaggle.sh and scripts/ingest_kaggle.py first")
     n = int(ar[0]["ngpus"])
-    pts = [(2.0 * (n - 1) / n * int(r["bytes"]), float(r["time_us"])) for r in ar]
+    pts_all = [(2.0 * (n - 1) / n * int(r["bytes"]), float(r["time_us"])) for r in ar]
+    a_all, b_all, r_all = fit(pts_all)
+    pts = [(S, t) for S, t in pts_all if S / (2.0 * (n - 1) / n) >= a.min_bytes]
     alpha, bbus, res = fit(pts)
     peak_meas = max(float(r["busbw_GBps"]) for r in ar)
     half_size = alpha * 1e-6 * bbus * 1e9 / (2.0 * (n - 1) / n)   # bytes at which latency = bandwidth term ("n_1/2")
     print(f"== 1. FIT (measured, {n} GPUs, {a.dtype}, {len(ar)} sizes {ar[0]['bytes']}..{ar[-1]['bytes']} B)")
-    print(f"   alpha = {alpha:.1f} us   B_bus = {bbus:.2f} GB/s   max relative residual = {100 * res:.1f}%")
+    print(f"   all sizes      : alpha = {a_all:.1f} us   B_bus = {b_all:.2f} GB/s   max relative residual = {100 * r_all:.1f}%")
+    print(f"   >= {a.min_bytes} B (used below): alpha = {alpha:.1f} us   B_bus = {bbus:.2f} GB/s   max relative residual"
+          f" = {100 * res:.1f}%")
+    print(f"   {'bytes':>11}{'measured us':>13}{'fit us':>10}{'residual':>10}")
+    for r in ar:
+        b_ = int(r["bytes"]); m_ = float(r["time_us"]); f_ = t_ar(b_, n, alpha, bbus)
+        print(f"   {b_:>11}{m_:>13.2f}{f_:>10.2f}{100 * (f_ - m_) / m_:>9.1f}%")
     print(f"   highest measured busbw = {peak_meas:.2f} GB/s; half-bandwidth message size n_1/2 = {half_size / 1024:.0f} KiB")
     nt = [r for r in read(a.ar) if r["source"] == "nccl-tests" and r["dtype"] == a.dtype and int(r["ngpus"] or 0) == n]
     if nt:
@@ -81,11 +92,16 @@ def main():
         print(f"   nccl-tests at {int(big['bytes']) >> 20} MiB: busbw {float(big['busbw_GBps']):.2f} GB/s"
               + (f" (ours {float(ours['busbw_GBps']):.2f})" if ours else ""))
 
-    out = []
+    out = [dict(kind="FIT (measured)", gpu=f"{n}x measured", p=n, chunks="", alpha_us=f"{alpha:.2f}",
+                bus_GBps=f"{bbus:.3f}", fit_min_bytes=a.min_bytes, max_rel_residual=f"{res:.4f}"),
+           dict(kind="FIT all sizes (measured, for comparison)", gpu=f"{n}x measured", p=n, chunks="",
+                alpha_us=f"{a_all:.2f}", bus_GBps=f"{b_all:.3f}", fit_min_bytes=0, max_rel_residual=f"{r_all:.4f}")]
     # ------------------------------------------------------------ 2. check on the measured TP MLP
     tp = [r for r in read(a.tp) if int(r["ngpus"]) == n and r.get("check_status") != "FAIL"]
     if tp:
         print(f"\n== 2. CHECK: model vs measured TP MLP on the same {n} GPUs (compute terms measured, t_ar from the fit)")
+        print("   compute terms = the 'tp' row's gemm1_gelu_ms / the serial row's gemm2_ms: max over ranks, i.e. the slower")
+        print("   GPU at the time that mode ran. The two T4s' speeds drifted during the run, so this is a consistency check.")
         print(f"   {'shape':<24}{'mode':<11}{'measured ms':>12}{'model ms':>10}{'err':>7}")
         shapes = sorted({(int(r["M"]), int(r["H"]), int(r["F"])) for r in tp})
         for M, H, F in shapes:

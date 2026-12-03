@@ -7,18 +7,19 @@ Only the multi-GPU programs are built there (`-DMULTIGPU_ONLY=ON`). The single-G
 
 ## What runs
 
-[`run_kaggle.sh`](run_kaggle.sh) performs these steps. Each step runs under `timeout` and logs to `<step>.log`. Its status goes to `steps.tsv`:
+[`run_kaggle.sh`](run_kaggle.sh) performs these steps. Each step runs under `timeout` and logs to `<step>.log`. Its status, duration and start time (UTC) go to `steps.tsv`.
+Times below are from the 2026-12-03 run:
 
 | step | what | time (full run) |
 |---|---|---|
-| `env` | `nvidia-smi`, `topo -m`, PCIe link, clocks, nvcc / cmake / torch / NCCL versions, CPU, RAM | seconds |
-| `prep` | cmake ≥ 3.24 (pip if older), NCCL headers + lib from the `nvidia-nccl-cu12` wheel (already installed with PyTorch) | < 1 min |
-| `build` | `cmake -DMULTIGPU_ONLY=ON`, architecture read from `nvidia-smi` (sm_75 on the T4) → `nccl_allreduce`, `tp_mlp` | ~1 min |
-| `smoke_*` | small sizes with the checks on. `NCCL_DEBUG=INFO` records which transport NCCL picked between the GPUs | < 1 min |
-| `allreduce_n2`, `allreduce_n1` | our all-reduce benchmark, 4 KB → 512 MB, FP16 and FP32 (2 GPUs), FP16 on 1 GPU | few min |
-| `nccl_tests_*` | clone + build NVIDIA's nccl-tests (`MPI=0`), `all_reduce_perf -g 2`, FP16 and FP32: the reference for our numbers | few min |
-| `tp_mlp_n{1,2}_M…` | TP MLP, 4 shapes × {1, 2} GPUs, chunks 1/2/4/8/16 serial and overlapped, checked, with a cudaEvent timeline | ~15 min |
-| `nsys` | tries to install `nsight-systems-cli` with apt and profile one overlapped run. Optional: the cudaEvent timelines replace it | ≤ 20 min |
+| `env` | `nvidia-smi`, `topo -m`, PCIe link, clocks, nvcc / cmake / torch / NCCL versions, CPU, RAM. Then a background `nvidia-smi` logs SM clock, temperature, power and throttle reasons every 500 ms to `gpu_clocks.csv` for the rest of the run | 12 s |
+| `prep` | cmake ≥ 3.24 (pip if older), NCCL headers + lib from the `nvidia-nccl-cu12` wheel (already installed with PyTorch) | < 1 s |
+| `build` | `cmake -DMULTIGPU_ONLY=ON`, architecture read from `nvidia-smi` (sm_75 on the T4) → `nccl_allreduce`, `tp_mlp` | 12 s |
+| `smoke_*` | small sizes with the checks on. `NCCL_DEBUG=INFO` records which transport NCCL picked between the GPUs | 10 s |
+| `allreduce_n2`, `allreduce_n1` | our all-reduce benchmark, 4 KB → 512 MB, FP16 and FP32 (2 GPUs), FP16 on 1 GPU | 10 s |
+| `nccl_tests_*` | clone + build NVIDIA's nccl-tests (`MPI=0`), `all_reduce_perf -g 2`, FP16 and FP32: the reference for our numbers | 2 min |
+| `tp_mlp_n{1,2}_M…` | TP MLP, 4 shapes × {1, 2} GPUs, chunks 1/2/4/8/16 serial and overlapped, checked, with a cudaEvent timeline | 17 min |
+| `nsys` | profiles one run (M = 2048, chunks 1 and 4) and exports the GPU kernel trace as CSV. `nsys` was already in the Kaggle image; if it is missing, the script tries apt, and the cudaEvent timelines are the fallback | 10 s |
 
 All of it ends up in `/kaggle/working/results_kaggle_<UTC date>_<time>/`. A shell `trap` on EXIT packs that folder
 into **`/kaggle/working/results_kaggle_<…>.tar.gz`**. The trap fires whether the run ends normally, a step fails or times
@@ -53,6 +54,7 @@ out, or you stop the session.
    ```bash
    python3 scripts/ingest_kaggle.py ~/Downloads/results_kaggle_<…>.tar.gz   # -> results/kaggle_*.csv, results/kaggle/
    .venv/bin/python scripts/plot_multigpu.py                                # -> docs/img/allreduce_busbw.png, tp_mlp.png, tp_timeline.png
+   .venv/bin/python scripts/nsys_tp_trace.py                                # nsys kernel trace per iteration -> results/kaggle_nsys_iterations.csv, docs/img/tp_nsys_trace.png
    python3 scripts/alpha_beta_model.py                                      # fit + check + H100 MODEL -> results/alpha_beta_model.csv
    ```
 
