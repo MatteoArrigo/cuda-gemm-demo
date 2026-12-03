@@ -101,7 +101,7 @@ def main():
     if tp:
         print(f"\n== 2. CHECK: model vs measured TP MLP on the same {n} GPUs (compute terms measured, t_ar from the fit)")
         print("   compute terms = the 'tp' row's gemm1_gelu_ms / the serial row's gemm2_ms: max over ranks, i.e. the slower")
-        print("   GPU at the time that mode ran. The two T4s' speeds drifted during the run, so this is a consistency check.")
+        print("   GPU at the time that mode ran. The T4s' clocks vary under the 70 W power cap (gpu_clocks_report.py), so this is a consistency check.")
         print(f"   {'shape':<24}{'mode':<11}{'measured ms':>12}{'model ms':>10}{'err':>7}")
         shapes = sorted({(int(r["M"]), int(r["H"]), int(r["F"])) for r in tp})
         for M, H, F in shapes:

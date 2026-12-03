@@ -29,7 +29,8 @@ def size_label(b):
 ar = [r for r in read("results/kaggle_allreduce.csv") if not r["status"].startswith("FAIL")]
 if ar:
     ng = max(int(r["ngpus"]) for r in ar)
-    fig, axs = plt.subplots(1, 2, figsize=(12, 4.5))
+    has_proto = any(r["source"].startswith("ours_proto_") for r in ar)
+    fig, axs = plt.subplots(1, 3 if has_proto else 2, figsize=(18 if has_proto else 12, 4.5))
     style = {"ours": "-o", "nccl-tests": "--s"}
     for (src, dt), col in zip([("ours", "half"), ("nccl-tests", "half"), ("ours", "float"), ("nccl-tests", "float")],
                               ["C0", "C1", "C2", "C3"]):
@@ -39,16 +40,22 @@ if ar:
         x = [int(r["bytes"]) for r in rows]
         axs[0].plot(x, [float(r["busbw_GBps"]) for r in rows], style[src], ms=3, color=col, label=f"{src} {dt}")
         axs[1].plot(x, [float(r["time_us"]) for r in rows], style[src], ms=3, color=col, label=f"{src} {dt}")
-    for k, P in enumerate(("LL", "LL128", "Simple")):              # NCCL_PROTO pinned (second run onward)
-        rows = sorted((r for r in ar if r["source"] == f"ours_proto_{P}"), key=lambda r: int(r["bytes"]))
-        if rows:
-            axs[1].plot([int(r["bytes"]) for r in rows], [float(r["time_us"]) for r in rows], "-", lw=.9, alpha=.8,
-                        color=f"C{5 + k}", label=f"ours half, NCCL_PROTO={P}")
+    if has_proto:                                                     # NCCL_PROTO pinned (second run onward)
+        base = {int(r["bytes"]): float(r["time_us"]) for r in ar
+                if r["source"] == "ours" and r["dtype"] == "half" and int(r["ngpus"]) == ng}
+        for k, P in enumerate(("LL", "LL128", "Simple")):
+            rows = sorted((r for r in ar if r["source"] == f"ours_proto_{P}"), key=lambda r: int(r["bytes"]))
+            axs[2].plot([int(r["bytes"]) for r in rows], [float(r["time_us"]) / base[int(r["bytes"])] for r in rows],
+                        "-o", ms=3, color=f"C{5 + k}", label=f"NCCL_PROTO={P}")
+        axs[2].axhline(1, color="k", lw=.8)
+        axs[2].set_ylabel("time / time with NCCL's own choice (FP16)"); axs[2].set_yscale("log")
+        axs[2].set_title("pinned protocol vs NCCL's choice (<1: faster)", fontsize=9)
     one = sorted((r for r in ar if r["source"] == "ours" and int(r["ngpus"]) == 1), key=lambda r: int(r["bytes"]))
     if one and ng > 1:
         axs[1].plot([int(r["bytes"]) for r in one], [float(r["time_us"]) for r in one], ":", color="gray",
                     label="ours, 1 GPU (local copy)")
     axs[0].set_ylabel("busbw (GB/s) = algbw * 2(n-1)/n"); axs[1].set_ylabel("time per all-reduce (us)")
+    if has_proto: pass
     axs[1].set_yscale("log")
     for a in axs:
         a.set_xscale("log", base=2); a.set_xlabel("message size (bytes per GPU)"); a.grid(True, which="both", alpha=.3)
@@ -86,9 +93,11 @@ if tp:
         ax.text(i, 0.05, f"1 GPU: {single:.1f} ms", ha="center", fontsize=7, color="white")
     ax.axhline(ng, color="k", ls=":", lw=1, label=f"{ng}x (linear)")
     ax.set_xticks(range(len(shapes)), [f"M={M}\nH={H} F={F}" for M, H, F in shapes], fontsize=8)
-    ax.set_ylabel("speed-up vs 1 GPU (same process; same-round ratio if interleaved)"); ax.set_ylim(0, ng * 1.45)
-    ax.set_title(f"Tensor-parallel MLP on {ng}x T4 (measured; the GPUs' speeds drifted during the run, see docs)", fontsize=9)
-    ax.grid(True, axis="y", alpha=.3); ax.legend(fontsize=8, loc="upper center", ncol=4)
+    ax.set_ylabel("speed-up vs 1 GPU"); ax.set_ylim(0, ng * 1.6)
+    interleaved = any(r.get("vs_single_paired") for r in tp)
+    ax.set_title(f"Tensor-parallel MLP on {ng}x T4 (measured; " + ("median of same-round ratios; values > 2x come from the"
+                 " 70 W power cap, see docs)" if interleaved else "totals; the GPUs' speeds drifted, see docs)"), fontsize=9)
+    ax.grid(True, axis="y", alpha=.3); ax.legend(fontsize=8, loc="upper left", ncol=3)
     fig.tight_layout(); fig.savefig("docs/img/tp_mlp.png", dpi=140); print("wrote docs/img/tp_mlp.png")
 
 # ---------------------------------------------------------------- timeline (largest GPU count, M=2048 if present)

@@ -5,9 +5,11 @@ The development machine has one GPU, so this part is measured on a Kaggle notebo
 Every program also runs with a single rank. That is how the code paths and checks were exercised locally, and the
 1-rank run is the baseline in every comparison.
 
-> **Status:** measured on Kaggle, 2026-12-03 (repo commit 7f43eed). Every step passed, and every all-reduce size and
-> TP shape passed its check. Results are in section 5. Raw logs and the Nsight Systems report are in
-> `results/kaggle/results_kaggle_20261203_104141/`.
+> **Status:** final. Two Kaggle runs on 2026-12-03 passed every step and every check.
+> * **Run 2** (repo commit 7962c47) is the reference for section 5. Modes are interleaved, the protocol is pinned,
+>   there is a high-priority stream experiment, and a clock log. Raw data: `results/kaggle/results_kaggle_20261203_150553/`.
+> * **Run 1** (commit 7f43eed): `results/kaggle_run1/` and `results/kaggle/results_kaggle_20261203_104141/`. Section
+>   5.7 says what it found and what changed.
 
 ## 1. All-reduce bandwidth: what is measured
 
@@ -66,7 +68,9 @@ compute stream : GEMM1+GELU | GEMM2[0] | GEMM2[1] | GEMM2[2] | ...
 comm stream    :                        | AR[0]   | AR[1]   | AR[2] | ...      (cudaEvent edge GEMM2[i] -> AR[i])
 ```
 
-`tp_mlp` times four modes so that each cost is visible separately:
+`tp_mlp` times five modes so that each cost is visible separately. They are **interleaved**: every round runs each
+mode once, so a change in GPU clocks during the run affects them alike. Every result line also carries the median of
+same-round ratios (`vs_single_paired`, `vs_serial_paired`).
 
 | mode | what it isolates |
 |---|---|
@@ -74,6 +78,7 @@ comm stream    :                        | AR[0]   | AR[1]   | AR[2] | ...      (
 | `tp` (C = 1) | GEMM1+GELU, GEMM2, all-reduce on one stream: the serial TP cost |
 | `serial_C` | C chunks on **one** stream: the cost of chunking alone (smaller GEMMs, C all-reduce launches) |
 | `overlap_C` | C chunks, compute and comm streams: chunking plus overlap |
+| `overlap_hp_C` | as `overlap_C`, with the comm stream at the device's highest priority (`cudaStreamCreateWithPriority`) |
 
 `overlap_C − serial_C` is the gain from overlap. `serial_C − tp` is the price of chunking. In the best case the overlap
 hides all but the last chunk's all-reduce. Two things eat into that:
@@ -85,8 +90,8 @@ So the best C is a trade-off, and it is measured, not assumed.
 
 **Timeline.** `--timeline` writes the start and end (cudaEvent timestamps, per rank and stream) of every GEMM and
 all-reduce of the best overlap run. `scripts/plot_multigpu.py` draws it (`docs/img/tp_timeline.png`). This works even
-without Nsight Systems. The run script also tries `nsys` and, if it can be installed, keeps the `.nsys-rep` as a
-cross-check.
+without Nsight Systems. The Kaggle image has `nsys`, and the run script traces one interleaved run
+(M = 2048, C = 4), analysed per iteration by `scripts/nsys_tp_trace.py` (section 5.5).
 
 ## 4. Alpha-beta model and the 8× H100 extrapolation
 
@@ -109,145 +114,198 @@ cross-check.
    GPUs mostly buys memory bandwidth for the weights. At large M (prefill), the bandwidth term dominates and overlap
    matters.
 
-## 5. Results (2× T4, Kaggle)
+## 5. Results (2× T4, Kaggle, run 2)
 
 ### 5.1 The machine (`results/kaggle_env.txt`)
 
-* **GPUs:** 2× Tesla T4, sm_75, 70 W, max SM clock 1590 MHz; driver 580.178, CUDA 13.0; NCCL 2.32.3 (pip wheel, used
-  by our programs and by nccl-tests 2.22.0).
+* **GPUs:** 2× Tesla T4, sm_75, **70 W power limit**, max SM clock 1590 MHz. Driver 580.178, CUDA 13.0. NCCL 2.32.3
+  (pip wheel), used by our programs and by nccl-tests 2.22.0.
 * **Interconnect:**
-  * PCIe Gen3 x16 per GPU (current = max);
-  * topology `PHB`: the path between the GPUs goes through the CPU's host bridge;
-  * `cudaDeviceCanAccessPeer` = 0 both ways, so there is **no peer-to-peer**.
-  * NCCL picked `via SHM/direct` on both channels, i.e. through host memory.
+  * PCIe Gen3 x16 per GPU; topology `PHB`, i.e. through the CPU's host bridge.
+  * `cudaDeviceCanAccessPeer` = 1 both ways on this machine (run 1's had 0).
+  * NCCL nevertheless chose `via SHM/direct`, through host memory, on both channels.
+  * `NCCL_P2P_LEVEL` was not changed, so whether P2P would be faster here is untested.
 * **Host:** 4 vCPUs (Xeon @ 2.00 GHz), 31 GB RAM.
 
 ### 5.2 All-reduce (`results/kaggle_allreduce.csv`, `docs/img/allreduce_busbw.png`)
 
 ![all-reduce bandwidth](img/allreduce_busbw.png)
 
-All 54 of our sizes passed the exact-sum check, as did nccl-tests' own validation (`#wrong` = 0).
+All 144 of our measurements passed the exact-sum check, as did nccl-tests' own validation (`#wrong` = 0).
 
-* **Ours vs nccl-tests:**
-  * ≥ 1 MB: the time ratio is within 0.94–1.05.
-  * ≥ 16 MB: within 0.98–1.04.
-  * Below 1 MB: 0.88–1.12, where both are tens of microseconds.
+* **Ours vs nccl-tests** (time ratio):
+  * ≥ 16 MB: 1.00–1.03;
+  * ≥ 1 MB: 0.96–1.03;
+  * below 1 MB: 0.95–1.15, where both take tens of microseconds.
 
-  The two curves overlay, so the measurement method adds no visible cost.
-* **Plateau:** busbw is **7.50 GB/s (FP16) and 7.59 GB/s (FP32)** at 512 MB (nccl-tests: 7.42 / 7.32).
-  * That is 48 % of PCIe Gen3 x16's 15.75 GB/s per-direction signalling rate (a spec figure, not measured here).
-  * Without peer-to-peer, the data is staged through host memory. That is a candidate for the gap, untested, since no
-    P2P-capable pair was available to compare.
-* **Small messages:** the fixed cost is 22–25 µs (FP16) and 14–16 µs (FP32) per call at 4–16 KB. FP32 is faster than
-  FP16 up to 2 MB in nccl-tests too, so this is NCCL's behaviour, not our harness. The FP16 time nearly doubles from
-  64 KB to 128 KB (46.7 → 88.9 µs, same in nccl-tests).
-* **Two regimes, so the α-β fit is done on the large one:**
+  The curves overlay: the harness adds no visible cost.
+* **Plateau: 4.03 GB/s busbw** (FP16) and 4.01 GB/s (FP32); nccl-tests 3.93 / 3.99.
+  * That is 26 % of PCIe Gen3 x16's 15.75 GB/s per-direction signalling rate (a spec figure).
+  * **Run 1, on another Kaggle machine with the same GPU, CPU model and PCIe report, measured 7.50 GB/s.** The
+    interconnect a Kaggle session gets varies between allocations by 1.9×. Nothing recorded on either machine
+    explains why.
+* **Small messages:** 21–27 µs per call (FP16) and 17–19 µs (FP32) at 4–16 KB.
+* **NCCL's protocol, verified this time.** The `NCCL_DEBUG_SUBSYS=TUNING` run logs NCCL's choice per call:
+  * Ring algorithm with **LL up to 64 KB** and **Simple from 128 KB**;
+  * 1 channel up to 8 KB, 2 channels from 16 KB.
+
+  The same FP16 sweep with each protocol pinned (`NCCL_PROTO`), as time relative to NCCL's own choice:
+
+  | size | LL | LL128 | Simple |
+  |---|---|---|---|
+  | 4–64 KB (NCCL picks LL) | **0.92–0.95** | 1.06–1.37 | 1.01–1.57 |
+  | 128 KB–1 MB (NCCL picks Simple) | 0.83–1.72 | 0.85–1.49 | **0.70–0.92** |
+  | ≥ 2 MB (NCCL picks Simple) | 1.83–2.00 | 1.66–1.69 | **0.98–1.00** |
+
+  * **The step in the curve between 64 and 128 KB is NCCL switching from LL to Simple.** That was run 1's untested
+    explanation of its two regimes, and it is now verified.
+  * LL moves 8-byte units, each carrying a 4-byte flag with its data. It has the lowest latency and about half
+    Simple's bandwidth: the measured 1.83–2.00× at large sizes.
+  * One thing is not explained. From 128 KB to 1 MB, a run with Simple *pinned* was 8–30 % faster than NCCL's own
+    choice, which the tuning log says is also Simple, ring, 2 channels. nccl-tests' default is just as slow there
+    (97.7 vs our 97.6 µs at 128 KB). Reported as measured.
+* **α-β:**
 
   | fit | α | B_bus | worst residual |
   |---|---|---|---|
-  | all 18 sizes (one line) | 25.9 µs | 6.87 GB/s | **49.5 %** (at 128 KB) |
-  | sizes ≥ 1 MiB (used below) | **72.4 µs** | **7.49 GB/s** | 1.4 % (≤ 2.3 % from 128 KB up) |
+  | all 18 sizes (one line) | 23.6 µs | 3.80 GB/s | **40.5 %** |
+  | sizes ≥ 1 MiB (used below) | **51.2 µs** | **4.05 GB/s** | 3.9 % (−6 % to −15 % at 128–512 KB) |
 
-  One straight line cannot describe both regimes. Below 128 KB the measured calls are 1.7–3.3× cheaper than the
-  large-message line predicts. That pattern is consistent with NCCL switching protocol by message size, but
-  `NCCL_PROTO` was not pinned or logged, so that cause is not verified. n½ of the large-message fit is 530 KiB. Every
-  TP chunk below is ≥ 256 KB, i.e. in the regime the fit describes.
+  n½ = 203 KiB. Below 128 KB the measured calls are up to 2.4× cheaper than the line: that is the LL regime.
 
-### 5.3 Tensor-parallel MLP (`results/kaggle_tp_mlp.csv`, `docs/img/tp_mlp.png`)
+### 5.3 Why the GPUs' speed varies: the 70 W power cap (`results/kaggle_gpu_clocks_by_step.csv`)
+
+`scripts/gpu_clocks_report.py` matches the 500 ms `nvidia-smi` samples (SM clock, power, NVML throttle reasons) to
+the steps. "Busy" means samples at ≥ 40 W.
+
+* **During the TP MLP steps, the `SwPowerCap` reason is set in 192 of 197 busy samples (97 %).** In those samples the SM
+  clock is 375–1365 MHz, against the 1590 MHz maximum. No thermal-slowdown bit was set in any sample.
+* **During the all-reduce steps, both GPUs run at 1590 MHz** (median of every step). NCCL's kernels draw 42–49 W,
+  and `SwPowerCap` appears in only 3 of about 300 busy samples, all in the nccl-tests steps.
+* **The more continuous GEMM work a GPU does, the lower its clock.**
+  * H = 8192: GPU 0 alone (1-GPU run, `single` and `tp` with p = 1) has a busy median of **480 MHz**.
+  * In the 2-GPU run of the same shape, GPU 0 runs at **540 MHz** and GPU 1 at **615 MHz**.
+  * GPU 0 also runs every `single` iteration of the 2-GPU runs and reached 76 °C (GPU 1: 66 °C).
+* At 500 ms sampling, most of a step's samples fall in host phases (data generation, the FP64 check). The log
+  resolves the clock per step, not per mode.
+
+This is what run 1 saw as "drift": GPU 1 running the same GEMM 1.5× slower than GPU 0, and the same kernel at 21 or
+33 TFLOPS seconds apart. It is the power cap, now recorded. It also changes how the TP speed-up must be read (5.4).
+
+### 5.4 Tensor-parallel MLP (`results/kaggle_tp_mlp.csv`, `docs/img/tp_mlp.png`)
 
 **Correctness:** every shape passes. The TP result vs the single-GPU result has a relative error of 8.1e-4 to 9.1e-4;
 vs FP64 on the CPU, 6.0e-4 to 7.7e-4.
 
-Totals, ms per MLP forward (median of 10 iterations). The 1-GPU baseline was run in the same process, just before.
+Speed-up over one GPU, as the **median of same-round ratios** (10 timed rounds, after 3 warm-up rounds):
 
-| shape | 1 GPU | TP, 1 all-reduce | best chunked serial | best chunked overlap | speed-up (TP / best) |
+| shape | 1 GPU (ms) | TP, 1 all-reduce | best chunked serial | best overlap | best overlap, high-priority stream |
 |---|---|---|---|---|---|
-| M=512, H=4096, F=16384 | 7.01 | 4.34 | 4.69 (C=2) | **3.84 (C=8)** | 1.61× / 1.82× |
-| M=2048, H=4096, F=16384 | 27.33 | 16.03 | 13.27 (C=8) | 13.21 (C=8) | 1.70× / 2.07× |
-| M=8192, H=4096, F=16384 | 135.20 | 64.38 | 66.69 (C=4) | 66.71 (C=4) | 2.10× / 2.10× |
-| M=4096, H=8192, F=28672 | 255.45 | 121.38 | 119.83 (C=2) | 122.02 (C=2) | 2.10× / 2.13× |
+| M=512, H=4096, F=16384 | 4.73 | 1.38× | 1.28× (C=2) | **1.47× (C=2)** | 1.44× (C=2) |
+| M=2048, H=4096, F=16384 | 20.21 | 1.37× | 1.52× (C=4) | 1.75× (C=8) | **1.83× (C=4)** |
+| M=8192, H=4096, F=16384 | 113.29 | 1.60× | 1.93× (C=2) | **2.19× (C=4)** | 2.17× (C=4) |
+| M=4096, H=8192, F=28672 | 214.70 | 1.72× | 2.20× (C=2) | **2.31× (C=4)** | 2.28× (C=2) |
 
 ![TP MLP speed-up](img/tp_mlp.png)
 
-**These totals cannot rank the modes, and speed-ups above 2× are not super-linear scaling. The GPUs' speed drifted
-during the run.**
+* **Overlap pays at every shape.** Taking the best mode against TP with one all-reduce: 1.07× at M = 512, 1.34× at
+  2048, 1.37× at 8192, 1.34× at the 70B-class shape.
+* **Speed-ups above 2× (2.17–2.31×) are not super-linear parallelism; they come from the power cap (5.3).**
+  * Two T4s have a 140 W budget, against 70 W for one.
+  * The 1-GPU baseline keeps one GPU continuously busy, at the lowest clocks in the log (480 MHz busy median at
+    H = 8192).
+  * In TP each GPU does half the GEMM work and spends part of each iteration in low-power communication, and its
+    clock during the GEMMs is higher (540–615 MHz in the same shape).
+  * On a part that is not power-capped under GEMM load, the ceiling would be 2×. These numbers are a property of
+    T4s, not of the TP scheme.
+* **Overlap vs chunked serial, same round, same C** (`vs_serial_paired`; > 1 means overlap faster):
 
-* **Evidence from the sweep:** GEMM1 + GELU does identical work in every TP mode of a shape, yet its time varied
-  1.26–1.43× across the modes of one 2-GPU run. In the 1-GPU runs it varied 1.07–1.92× (at H = 8192: 126.5–242.6 ms).
-* **Evidence from the nsys trace** (below):
-  * the same cuBLAS kernel ran GPU 0's single-GPU GEMM1 at about 21 TFLOPS (1024 CTAs in 13.1 ms);
-  * seconds later, in the TP iterations, it reached about 33 TFLOPS (512 CTAs in 4.18 ms);
-  * meanwhile GPU 1 ran its identical TP GEMM1 in 6.38 ms, so the two GPUs were 1.5× apart.
-* **The 1-GPU baseline itself** moved ±10 % between processes (M = 8192: 121.2 vs 135.2 ms).
-* **Cause:** SM clocks and throttle reasons were not recorded, so this is not attributed. T4s are 70 W, passively
-  cooled cards; `run_kaggle.sh` now logs clocks, temperature, power and throttle reasons every 500 ms.
+  | shape | overlap C=2 / 4 / 8 | high-priority overlap C=2 / 4 / 8 |
+  |---|---|---|
+  | M=512 | 1.14 / 1.23 / 1.31 | 1.13 / 1.24 / 1.31 |
+  | M=2048 | 1.07 / 1.13 / 1.27 | **1.24** / **1.21** / 1.27 |
+  | M=8192 | 1.00 / 1.23 / 1.22 | 1.07 / 1.23 / 1.09 |
+  | M=4096, H=8192 | 1.01 / 1.10 / 1.03 | 1.04 / 1.09 / 0.99 |
 
-So: on these two T4s, tensor parallelism measured **1.5–2.1× faster than one GPU** across all shapes and modes
-(1.8–2.1× for the best mode per shape). Differences between modes smaller than about 40 % are inside the drift and
-are not claimed from the totals. That includes the low 1.5–1.7× of the small shapes, which the drift could
-produce as easily as the communication. The clean comparison of
-serial and overlap comes from the trace.
+  The high-priority stream helps most where the plain overlap was weakest: M = 2048 at C = 2 and 4, and M = 8192 at
+  C = 2. Elsewhere the two are within about ±5 % of each other, except M = 8192 at C = 8, where it is worse
+  (1.09 vs 1.22). Clocks under the power cap move while a configuration runs, so a single-shape difference of a few
+  percent is not claimed. The mechanism is measured directly in 5.5.
+* The component columns (`gemm1_gelu_ms`, …, and the new `*_min_ms`) are per-rank max/min. `allreduce_ms` includes the
+  first rank's wait for the other. They do not add up to `total_ms` and are not used for conclusions.
 
-**The per-component columns need care.** `gemm1_gelu_ms`, `gemm2_ms` and `allreduce_ms` are each a max over ranks,
-taken separately. An all-reduce span starts when *that* rank reaches the collective, so the rank that arrives first
-also counts the time it waits for the other one. The event timeline of M = 8192 shows it: GPU 1's first all-reduce
-span is 33.9 ms, most of it waiting for GPU 0. The components therefore do not add up to `total_ms` and are not
-communication times. `tp_mlp` now also prints `*_min_ms` (the faster rank, and for the all-reduce the last rank to
-arrive, which waits least). This run predates that change.
+### 5.5 What the overlap does, from the Nsight Systems trace (`results/kaggle_nsys_iterations.csv`)
 
-### 5.4 What the overlap does, from the Nsight Systems trace
+The traced run is M = 2048, C = 4, interleaved: `single, tp, serial_4, overlap_4, overlap_hp_4` per round, with
+1 warm-up round and 4 timed rounds. `scripts/nsys_tp_trace.py` labels each iteration from that order and measures
+every kernel on each GPU.
 
-`nsys` was available in the Kaggle image. The traced run is M = 2048, H = 4096, F = 16384 with C = 4.
-`scripts/nsys_tp_trace.py` splits the GPU kernel trace into iterations and writes
-`results/kaggle_nsys_iterations.csv` and `docs/img/tp_nsys_trace.png`. GPU 1 had the most compute in every TP
-iteration, so it sets the pace. In the last serial and the first overlap iterations its GEMM1 ran at the same speed
-(6.077–6.079 ms), which makes those four iterations a like-for-like comparison. Iteration 12 is the overlap mode's
-warm-up iteration (`--warmup 1`): the same work, not counted in the event medians, and within 0.03 ms of iteration 13.
-
-| iterations (GPU 1 GEMM1 6.077–6.079 ms) | span | GPU 1 compute kernels | span not covered by GPU 1 compute |
+| mode (4 timed rounds) | span / serial span, same round | NCCL kernel start after its GEMM2 chunk ends (critical GPU) | span not covered by compute |
 |---|---|---|---|
-| serial C=4 (10, 11) | 15.58 ms | 13.09 ms | 2.48–2.49 ms |
-| overlap C=4 (12 warm-up, 13) | **14.64 ms** | 13.56 ms | **1.08 ms** |
+| serial C=4 | 1 | 0.006–0.009 ms (same stream) | 3.71–4.34 ms |
+| overlap C=4 | **0.86** (0.86–0.91) | **1.34 ms** median (0.64–1.84) | 1.79–1.82 ms |
+| overlap_hp C=4 | **0.78** (0.75–0.87) | **0.17 ms** median (0.01–0.22) | 0.95–1.01 ms |
 
-![nsys trace serial vs overlap](img/tp_nsys_trace.png)
+![nsys trace: serial vs overlap vs high-priority overlap](img/tp_nsys_trace.png)
 
-* **Overlap saves 6.0 %** at equal GPU speed. It hides 1.4 of the 2.5 ms that serial leaves uncovered.
-* **It costs 0.47 ms of compute.** The GEMM2 chunks that run beside an NCCL kernel take 1.81–1.86 ms instead of
-  1.59–1.60 ms (+15 %). NCCL's all-reduce runs as kernels on the same SMs.
-* **The all-reduce starts one chunk late.** In every overlapped chunk on GPU 1, the NCCL kernel for chunk c started
-  1.59–1.74 ms after GEMM2 chunk c finished, i.e. about when GEMM2 chunk c+1 was ending, although its only dependency
-  (the event after chunk c) had completed. Only the last chunk's all-reduce, with nothing queued in front of it,
-  started promptly (0.35–0.38 ms). So chunk c's communication overlaps chunk c+2. That is why only chunks 2 and 3 slow
-  down, and why one chunk's all-reduce stays exposed at the end. The trace shows when the kernels ran, not why the
-  NCCL kernel waited.
-  * **Next experiment:** create the communication stream with higher priority (`cudaStreamCreateWithPriority`), so
-    its kernel is scheduled ahead of the queued GEMM.
-* A chunk's all-reduce takes 0.59–0.60 ms when the kernel does not wait for the other rank (4 MB: the standalone
-  benchmark measured 0.63 ms).
+* **The late start reproduces, and the priority fixes it.**
+  * With a normal-priority comm stream, the NCCL kernel for chunk c starts about when GEMM2 chunk c+1 ends, as in
+    run 1, although its only dependency was satisfied a chunk earlier.
+  * With the comm stream at the highest priority, it starts 0.17 ms after its input is ready.
+  * This is consistent with the block scheduler preferring the higher-priority stream's CTAs over the queued GEMM.
+    The trace shows the start times, not the scheduler's decision.
+* **What it buys:** the span not covered by compute halves (≈ 1.8 → ≈ 1.0 ms), and the iteration is 22 % shorter than
+  serial instead of 14 %.
+* **What it costs:** in round 1, where both GPUs ran GEMM1 at the same speed (6.55 ms), the GEMM2 chunks beside an
+  NCCL kernel took 1.98–2.21 ms instead of 1.72 ms (+15–28 %).
+  * With high priority this applies to chunks 1–3, because communication now starts earlier.
+  * With normal priority, only chunks 2 and 3 are affected.
 
-### 5.5 α-β check and the H100 model (`results/alpha_beta_model.csv`)
+  The all-reduce runs as kernels on the same SMs.
+* The remaining ≈ 1 ms is the last chunk's all-reduce (nothing left to hide it behind) plus the wait for the slower
+  GPU.
+
+### 5.6 α-β check and the H100 model (`results/alpha_beta_model.csv`)
 
 * **CHECK** (measured compute terms + fitted all-reduce vs measured totals, same GPUs):
-  * one-chunk serial: within +0 to +4 %;
-  * overlap: −19 % to +14 % (the model is optimistic by 6–19 % at the two large shapes with C ≥ 2).
+  * one-chunk serial: within 0 to +5 %;
+  * overlap: −7 % to +17 %. The model is *pessimistic* by 15–17 % at the 70B-class shape with C = 2 and 4.
 
-  Contention and the late NCCL start (5.4) both make the real pipeline worse than the formula. The compute terms come
-  from the drifting component columns (5.3), so this is a consistency check, not a validation.
+  The compute terms come from per-rank component columns, and the clocks move under the power cap, so this is a
+  consistency check, not a validation.
 * **MODEL, NOT MEASURED:** 70B-class MLP (H 8192, F 28672) on H100 SXM. Inputs are datasheet peaks × assumed
   efficiencies (GEMM 0.5–0.7 of 989 TFLOPS, HBM 0.8 of 3.35 TB/s, NVLink bus 0.70–0.85 of 450 GB/s, α 10–25 µs).
   * At p = 8 the all-reduce is 20–38 % of a serial layer at M = 16 (α-dominated) and 24–36 % at M = 8192
     (bandwidth-dominated).
-  * Serial speed-up over one GPU: 5.0–6.35× (M = 16) and 5.15–6.06× (M = 8192), against about 8× with perfect overlap.
+  * Serial speed-up 5.0–6.35× (M = 16) and 5.15–6.06× (M = 8192), against about 8× with perfect overlap.
 
-  These numbers are the model's, under those assumptions. The measured part of this section is the 2× T4 above.
+  These are the model's numbers under those assumptions.
 
-### 5.6 Limits of this run
+### 5.7 Run 1 and what changed
 
-* One run, one 2-GPU pair; 10 timed iterations per mode, with modes run one after another, so drift is not averaged
-  out. Interleaving the modes, as the single-GPU sweeps do, is the fix, along with the clock log, which is now in
-  the script.
-* PCIe without P2P is far from NVLink. The scaling lesson carries over: communication volume M·H·2 per layer does
-  not shrink with p. The numbers do not.
+Run 1 (`results/kaggle_run1/`) ran on a different machine: `cudaDeviceCanAccessPeer` = 0 and **7.50 GB/s** busbw.
+It timed the modes one after another, which raised three problems:
+
+* **Its totals could not rank the modes.** GEMM1 (identical work) varied 1.26–1.43× across the modes of one run,
+  and its speed-ups above 2× looked like drift. Run 2 interleaves the modes, and its clock log shows the cause: the
+  power cap.
+* **Its nsys trace first showed the late NCCL start**, with overlap saving 6 % at equal clocks. Run 2 reproduced it
+  and tested the fix: the high-priority stream.
+* **Its α-β fit** revealed the two regimes. Run 2 pinned the protocol and confirmed the LL → Simple switch.
+
+Run 1's α-β fit on ≥ 1 MiB: α = 72.4 µs, B = 7.49 GB/s, within 2.3 % from 128 KB up. Its correctness results are
+identical to run 2's: same inputs, same checks.
+
+### 5.8 Limits
+
+* **Two machines, one run each.** The interconnect differed by 1.9× between them. Numbers in GB/s describe *that*
+  allocation, not "Kaggle T4s".
+* **PCIe through host memory** is far from NVLink. The scaling lesson carries over: communication volume M·H·2 per
+  layer does not shrink with p. The numbers do not.
+* **Power-capped GPUs** make speed-ups against one GPU optimistic (above 2×). The comparisons between modes are
+  paired within a round.
+* **Clock samples are 500 ms apart**, too coarse to give a clock per mode. Untested: `NCCL_P2P_LEVEL`, NCCL channel
+  and thread counts, and why pinned Simple beats NCCL's own choice at 128 KB–1 MB.
 
 ## References (ideas, not code)
 
