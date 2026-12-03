@@ -23,6 +23,19 @@ prof dec_v2_b32_g8_8k    "paged|combine" 2 $DEC --impl v2 --b 32 --hkv 4 --d 128
 prof dec_v3_b32_g8_8k    "paged|combine" 2 $DEC --impl v3 --b 32 --hkv 4 --d 128 --ctx 8192
 prof dec_v2_b8_g8_d64_1k "paged|combine" 2 $DEC --impl v2 --b 8 --hkv 4 --d 64 --ctx 1024
 prof dec_v3_b8_g8_d64_1k "paged|combine" 2 $DEC --impl v3 --b 8 --hkv 4 --d 64 --ctx 1024
+# PyTorch SDPA baselines on the same cases (same pool layout; K/V already gathered, as in the benchmark). Only the
+# SDPA call is captured: torch_decode.py --profile brackets it with cudaProfilerStart/Stop.
+TORCH_PY=${TORCH_PY:-$HOME/venv-torch/bin/python}
+if [ -x "$TORCH_PY" ]; then
+  tprof() {   # name, op, config
+    echo "== $1"
+    $NCU --set full --profile-from-start off -f -o "profiles/mb_$1" "$TORCH_PY" bench/torch_decode.py --configs "$3" --only "$2" --profile > /dev/null
+  }
+  tprof dec_cudnn_b1_g4_32k torch_sdpa_cudnn "1,32,8,128,32768,16"
+  tprof dec_flash_b1_g4_32k torch_sdpa_flash "1,32,8,128,32768,16"
+  tprof dec_cudnn_b32_g8_8k torch_sdpa_cudnn "32,32,4,128,8192,16"
+  tprof dec_flash_b32_g8_8k torch_sdpa_flash "32,32,4,128,8192,16"
+fi
 GEMV="$BUILD/gemv --reps 1 --warmup 0"
 for M in 1 16; do
   prof gemv_w4_m${M}_11008x4096     "wq_gemm" 1 $GEMV --impl w4  --m $M --n 11008 --k 4096

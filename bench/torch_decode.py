@@ -9,6 +9,8 @@ For each config "B,Hq,Hkv,D,ctx,page" (uniform lengths = ctx) it builds the same
 L2 is flushed (zeroing a 4x-L2 buffer, untimed) before every timed call, like the CUDA runner.
 Bandwidth uses the same "bytes that must move" as the runner (K+V once, q, o), so GB/s are comparable.
 Prints one RESULT line per (config, op).
+--only OP runs a single op; --profile (with --only) runs it once untimed, then once more between
+cudaProfilerStart/Stop, for  ncu --profile-from-start off  (scripts/profile_memory_bound.sh).
 """
 import argparse, statistics, sys
 import torch
@@ -29,6 +31,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--configs", required=True, help="semicolon list of B,Hq,Hkv,D,ctx,page")
     ap.add_argument("--reps", type=int, default=20); ap.add_argument("--warmup", type=int, default=5)
+    ap.add_argument("--only", choices=["torch_gather", "torch_sdpa_flash", "torch_sdpa_cudnn"])
+    ap.add_argument("--profile", action="store_true")
     a = ap.parse_args()
     dev = torch.device("cuda")
     l2 = torch.cuda.get_device_properties(dev).L2_cache_size
@@ -66,10 +70,15 @@ def main():
             ops = [("torch_gather", g_fn, 2 * kv_bytes), ("torch_sdpa_flash", sdpa(SDPBackend.FLASH_ATTENTION), must),
                    ("torch_sdpa_cudnn", sdpa(SDPBackend.CUDNN_ATTENTION), must)]
             for op, fn, byts in ops:
+                if a.only and op != a.only: continue
                 try:
                     fn(); torch.cuda.synchronize()
                 except RuntimeError as e:          # backend not available for this shape
                     print(f"RESULT impl={op} {tag} status=SKIP_BACKEND", flush=True); continue
+                if a.profile:
+                    flush.zero_(); torch.cuda.synchronize()
+                    torch.cuda.cudart().cudaProfilerStart(); fn(); torch.cuda.synchronize(); torch.cuda.cudart().cudaProfilerStop()
+                    print(f"RESULT impl={op} {tag} status=PROFILED", flush=True); continue
                 ms = time_op(fn, flush, a.reps, a.warmup)
                 med = statistics.median(ms)
                 # gather moves 2x the cache (read pool + write copy): report both its own traffic and the decode-equivalent GB/s
