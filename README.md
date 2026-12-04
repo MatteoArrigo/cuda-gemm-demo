@@ -10,15 +10,14 @@ This repo is the transformer forward pass, written from scratch in CUDA C++ and 
 
 | What | Strongest measured result | Proof |
 |---|---|---|
-| **FP16 Tensor Core GEMM** (swizzled smem, `cp.async` ring, `ldmatrix`, `mma.sync` PTX) | **30.7 TFLOPS @ 4096³: 116 % of cuBLAS, 94 % of CUTLASS**, 232× the naive kernel | [walkthrough](docs/gemm_walkthrough.md) |
-| **TMA + mbarrier + warp-specialised GEMM** | **tensor pipe 94 % busy (CUTLASS 95 %)**, 22 % fewer cycles than the GEMM above | [cute_gemm.md](docs/cute_gemm.md) |
+| **FP16 Tensor Core GEMM**: PTX `mma.sync`, then a TMA + mbarrier + warp-specialised mainloop | **within 1.5 % of CUTLASS in cycles, 6 % fewer than cuBLAS** (ncu, locked clocks); tensor pipe 94 % (CUTLASS 95 %); 37.8 TFLOPS @ 4096³ free-running | [cute_gemm.md](docs/cute_gemm.md), [walkthrough](docs/gemm_walkthrough.md) |
 | **Fused attention** (FlashAttention-style, causal/full) | **24–34 TFLOPS, 3.7–6× faster than unfused cuBLAS, ~70× less HBM traffic** | [attention.md](docs/attention.md) |
-| **Paged-KV decode attention** (GQA, split-K, Tensor Cores) | **79–93 % of DRAM copy bandwidth**; within ±5 % of cuDNN SDPA in most configs | [memory_bound.md](docs/memory_bound.md) |
+| **Paged-KV decode attention** (GQA, split-K, Tensor Cores) | **median 81 % (65–93 %) of DRAM copy bandwidth** at context ≥ 8k; within ±5 % of cuDNN SDPA in most configs | [memory_bound.md](docs/memory_bound.md) |
 | **W4A16 GEMV** (INT4, pre-shuffled weights, Tensor Cores) | **2.3–2.9× faster than cuBLAS FP16 at batch 1** | [memory_bound.md](docs/memory_bound.md#2-weight-only-quantised-gemv-w4a16-int4-group-128-and-w8a16-fp8-per-channel) |
 | **NCCL tensor parallelism** (Megatron MLP, 2× T4) | high-priority comm stream cuts NCCL start delay **1.34 → 0.17 ms**: iteration **−22 % vs serial** | [multi_gpu.md](docs/multi_gpu.md) |
 
-*Single-GPU numbers: a laptop RTX PRO 2000 Blackwell (sm_120), on which cuBLAS runs generic sm_80 kernels; read the
-CUTLASS ratio as the stricter one. All caveats: [How to trust the numbers](#how-to-trust-the-numbers).*
+*Single-GPU numbers: a laptop RTX PRO 2000 Blackwell (sm_120), on which cuBLAS runs generic sm_80 kernels, so CUTLASS
+is the stricter baseline. All caveats: [How to trust the numbers](#how-to-trust-the-numbers).*
 
 ## 1 · GEMM: 0.13 → 30.7 TFLOPS, one idea at a time
 Ten kernels, from naive FP32 to PTX Tensor Cores. The FP32 steps reach 95 % of cuBLAS SGEMM, and the Tensor Core steps

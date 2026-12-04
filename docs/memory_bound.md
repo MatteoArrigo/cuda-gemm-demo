@@ -86,8 +86,9 @@ timed rows of v1/v2/v3 passed the ragged-length check (`cpu_rel_err` ≤ 1e-3).
 * **Against SDPA alone** (no gather), the paged kernels are within ±5 % of cuDNN in most groups. The exception is
   **B = 1, G = 1, where cuDNN is ahead by about 17 %**. At B = 1, ctx 8192: v2 0.509 ms vs cuDNN 0.422 ms, with
   Hkv = 32 → 7 splits = 224 CTAs, about 2.9 waves. This gap is open.
-* **Best-of-ours fraction of the copy bandwidth, ctx ≥ 8192:** 79–93 % (some rows read > 100 %, the memory-clock
-  noise described above).
+* **Best-of-ours fraction of the copy bandwidth, ctx ≥ 8192:** median 81 %, 65–93 % over the 30 configurations
+  (one row reads 102 %, the memory-clock noise described above). The lowest are B = 1 with G = 4 or 8 and B = 32 with
+  G = 4.
 * **v2 / v1:** 2.4× at B = 1, G = 4 and 5–7× at B = 1, G = 8. About 1.0 at B ≥ 8, where (B·Hkv) already fills the GPU
   and the heuristic picks few splits.
 * **v3 / v2:** about 1.0 at G ≤ 4. **1.14–1.22× at B = 32, G = 8**.
