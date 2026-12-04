@@ -123,6 +123,23 @@ All three are template parameters of [`10_mma_ptx.cuh`](../src/kernels/10_mma_pt
 | 3001x5000x2000 | 29.3 (108%) | 27.1 | 36.6 |
 
 
+## FP8 (E4M3): kernel 13 — [`13_fp8_mma.cuh`](../src/kernels/13_fp8_mma.cuh)
+`mma.sync.m16n8k32` E4M3 with FP32 accumulate: twice the math per instruction. The A/B fragment layouts coincide with the
+FP16 `ldmatrix` path when B is stored `[N][K]`, so the swizzle and pipeline carry over unchanged; alpha carries the
+per-tensor dequantisation scale. Raw output: [`results/fp8_results.txt`](../results/fp8_results.txt).
+
+| 4096³ (median of 3 runs, same process) | TFLOPS |
+|---|---|
+| **FP8 kernel (this repo)** | **58.0** |
+| FP16 kernel 10 (this repo) | 29.9 |
+| cuBLAS FP16 | 35.0 |
+
+* 2048³: 72 TFLOPS. Large sizes throttle on this laptop part; the FP8 `mma` register-only ceiling measured 109 TFLOPS
+  when cool.
+* Correctness: the kernel matches an FP16 GEMM of the same quantised inputs to 1e-7. This checks the kernel, not the FP8
+  quantisation error.
+* No ragged-edge path yet.
+
 ## Correctness
 See [`docs/correctness.md`](correctness.md): fixed seeds, whole-matrix comparison to cuBLAS, independent double-precision CPU recheck of 512 samples, K-scaled FP16 tolerance justified there.
 
