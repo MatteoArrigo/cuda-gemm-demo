@@ -7,11 +7,13 @@ This repo is the transformer forward pass, written from scratch in CUDA C++ and 
 *Developed with AI coding assistants; I designed the experiments, reviewed the code and verified every result against FP64 references and profiler counters.*
 
 ![summary](docs/img/hero.png)
+*RTX PRO 2000 Blackwell Laptop (sm_120), CUDA 12.8; medians of interleaved rounds. GEMM panel: kernels 1–10 from one
+sweep; kernel 15 and the baselines beside it from a second sweep, where kernel 10 runs at 32.2 TFLOPS.*
 
 | What | Strongest measured result | Proof |
 |---|---|---|
 | **FP16 Tensor Core GEMM**: PTX `mma.sync`, then a TMA + mbarrier + warp-specialised mainloop | **within 1.5 % of CUTLASS in cycles, 6 % fewer than cuBLAS** (ncu, locked clocks); tensor pipe 94 % (CUTLASS 95 %); 37.8 TFLOPS @ 4096³ free-running | [cute_gemm.md](docs/cute_gemm.md), [walkthrough](docs/gemm_walkthrough.md) |
-| **Fused attention** (FlashAttention-style, causal/full) | **24–34 TFLOPS, 3.7–6× faster than unfused cuBLAS, ~70× less HBM traffic** | [attention.md](docs/attention.md) |
+| **Fused attention** (FlashAttention-style, causal/full) | **24–34 TFLOPS, 3.7–6.2× faster than unfused cuBLAS, ~70× less HBM traffic** | [attention.md](docs/attention.md) |
 | **Paged-KV decode attention** (GQA, split-K, Tensor Cores) | **median 81 % (65–93 %) of DRAM copy bandwidth** at context ≥ 8k; within ±5 % of cuDNN SDPA in most configs | [memory_bound.md](docs/memory_bound.md) |
 | **W4A16 GEMV** (INT4, pre-shuffled weights, Tensor Cores) | **2.3–2.9× faster than cuBLAS FP16 at batch 1** | [memory_bound.md](docs/memory_bound.md#2-weight-only-quantised-gemv-w4a16-int4-group-128-and-w8a16-fp8-per-channel) |
 | **NCCL tensor parallelism** (Megatron MLP, 2× T4) | high-priority comm stream cuts NCCL start delay **1.34 → 0.17 ms**: iteration **−22 % vs serial** | [multi_gpu.md](docs/multi_gpu.md) |
@@ -19,8 +21,8 @@ This repo is the transformer forward pass, written from scratch in CUDA C++ and 
 *Single-GPU numbers: a laptop RTX PRO 2000 Blackwell (sm_120), on which cuBLAS runs generic sm_80 kernels, so CUTLASS
 is the stricter baseline. All caveats: [How to trust the numbers](#how-to-trust-the-numbers).*
 
-## 1 · GEMM: 0.13 → 30.7 TFLOPS, one idea at a time
-Ten kernels, from naive FP32 to PTX Tensor Cores. The FP32 steps reach 95 % of cuBLAS SGEMM, and the Tensor Core steps
+## 1 · GEMM: 0.13 → 37.8 TFLOPS, one idea at a time
+From naive FP32 to PTX Tensor Cores and a TMA mainloop. The FP32 steps reach 95 % of cuBLAS SGEMM, and the Tensor Core steps
 pass cuBLAS GemmEx. Each step is explained with ncu counters and SASS in the [walkthrough](docs/gemm_walkthrough.md),
 along with the autotune sweep, the L2-friendly block order (ncu: DRAM traffic 464 → 163 MB), ragged M and fused epilogues.
 
@@ -32,6 +34,7 @@ along with the autotune sweep, the L2-friendly block order (ncu: DRAM traffic 46
 | 9 | WMMA | 27.7 | tensor pipe 78 %, stalled on synchronous loads |
 | 10 | **`ldmatrix` + `mma.sync` PTX + XOR swizzle** | **30.7** | **1,827 bank conflicts in 35.7 M wavefronts** |
 | — | cuBLAS GemmEx / CUTLASS 3.9 | 26.4 / 32.7 | baselines, same process, interleaved |
+| 15 | **TMA + mbarrier + warp-specialised producer** ([§6](#6--cute-and-a-hopper-style-mainloop-on-sm_120)) | **37.8** | tensor pipe 94 %; second sweep, where kernel 10 / cuBLAS / CUTLASS run at 32.2 / 28.1 / 36.1 |
 
 ## 2 · Fused attention: the S×S matrix never touches memory
 One kernel computes `softmax(QKᵀ/√d)V` with an online softmax. **P is repacked from the S accumulators straight into the A
@@ -145,3 +148,5 @@ Every sweep, plot and profiling command: [docs/reproduce.md](docs/reproduce.md).
 | Benchmarks, plots, profiling | [`bench/`](bench/), [`scripts/`](scripts/), [`profiles/`](profiles/) |
 
 *Reference ideas: S. Boehm's matmul walkthrough, NVIDIA CUTLASS docs, FlashAttention 1/2 papers; no code copied from the referenced projects.*
+
+License: [MIT](LICENSE) · Matteo Arrigo · [linkedin.com/in/matteoarrigo](https://www.linkedin.com/in/matteoarrigo)
