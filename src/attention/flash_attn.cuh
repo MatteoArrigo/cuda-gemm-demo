@@ -58,6 +58,9 @@ inline AttnParams make_attn_params(const __half* q, const __half* k, const __hal
   return p;
 }
 
+constexpr float kLog2e = 1.4426950408889634f;              // log2(e): exp(x) = 2^(x * kLog2e)
+constexpr float kLn2   = 0.6931471805599453f;              // ln(2):   ln(y) = log2(y) * kLn2
+
 __device__ __forceinline__ float fast_exp2(float x) {       // ex2.approx: 2^x, 2^-inf = 0
   float y; asm("ex2.approx.ftz.f32 %0, %1;" : "=f"(y) : "f"(x)); return y;
 }
@@ -66,47 +69,61 @@ __device__ __forceinline__ uint32_t pack_half2(float lo, float hi) {
   return *reinterpret_cast<uint32_t*>(&h);
 }
 
+// Dynamic shared memory of one block: Qs [BM][D] + Ks [2][BN][D] + Vs [2][BN][D] halves (shared by kernel and launcher).
+template <int D, int BM, int BN>
+constexpr size_t flash_smem_bytes() { return (size_t)(BM * D + 4 * BN * D) * sizeof(__half); }
+
+// Recurring literals (kept inline):
+//   16 = rows per warp = M of mma.m16n8k16 (BM/16 warps, warp w owns query rows 16w..16w+15); also its K (k16 steps)
+//    8 = halves per 16-byte chunk (one cp.async, one ldmatrix row) = N of mma.m16n8k16 (n8 tiles)
+// Naming of the MMA counts: <output>_KT = k16 steps to produce that output, <output>_NT = its n8 tiles per warp.
 template <int D, int BM, int BN, bool CAUSAL>
-__global__ void __launch_bounds__(BM * 2)
+__global__ void __launch_bounds__(BM * 2)                    // BM * 2 = NTH threads per block (BM/16 warps x 32)
 flash_attn_fwd(const AttnParams p) {
   static_assert(BM % 16 == 0 && BN % 16 == 0 && (D == 64 || D == 128), "tile shape");
-  constexpr int NW = BM / 16, NT = NW * 32;
-  constexpr int CD = D / 8;                                    // 16-byte chunks per row
-  constexpr int KT = D / 16;                                   // k16 steps over the head dim
-  constexpr int NS = BN / 8;                                   // n8 tiles of S per warp
-  constexpr int NO = D / 8;                                    // n8 tiles of O per warp
-  constexpr int KV_CP = BN * CD / NT, Q_CP = BM * CD / NT;
-  static_assert(BN * CD % NT == 0 && BM * CD % NT == 0, "copies must divide evenly");
+  constexpr int NW = BM / 16, NTH = NW * 32;                   // warps, threads per block
+  constexpr int CD = D / 8;                                    // 16-byte chunks per D-long row (in Q, K, V)
+  constexpr int S_KT = D / 16;                                 // k16 steps of GEMM 1, S = Q K^T (reduction over D)
+  constexpr int S_NT = BN / 8;                                 // n8 tiles of S per warp (S slab = 16 x BN)
+  constexpr int O_KT = BN / 16;                                // k16 steps of GEMM 2, O += P V (reduction over the BN keys)
+  constexpr int O_NT = D / 8;                                  // n8 tiles of O per warp (O tile = 16 x D)
+  constexpr int KV_CP = BN * CD / NTH, Q_CP = BM * CD / NTH;   // 16-byte cp.async per thread for one K (and V) tile / Q tile
+  constexpr int KV_TILE = BN * D;                              // halves in one K or V tile (one smem stage)
+  static_assert(BN * CD % NTH == 0 && BM * CD % NTH == 0, "copies must divide evenly");
+  static_assert(O_KT * 2 == S_NT, "P trick: each k16 step of GEMM 2 consumes two n8 tiles of S");
 
   extern __shared__ __align__(128) __half smem[];
   __half* Qs = smem;                                           // [BM][D]
   __half* Ks = Qs + BM * D;                                    // [2][BN][D]
-  __half* Vs = Ks + 2 * BN * D;                                // [2][BN][D]
+  __half* Vs = Ks + 2 * KV_TILE;                               // [2][BN][D]
 
   const int tid = threadIdx.x, w = tid / 32, lane = tid % 32, qd = lane >> 3;
+  const int g = lane >> 2;                                     // accumulator fragment row: c0,c1 -> row g, c2,c3 -> row g+8
+  // t = lane & 3 (column pair 2t, 2t+1 of the fragment) is declared locally where it is used: hoisting it here is
+  // equivalent but changes nvcc's instruction schedule (measured: -4% on D=64 full), so the SASS is kept identical.
   const int qblk = CAUSAL ? (int)(gridDim.x - 1 - blockIdx.x) : (int)blockIdx.x;   // heavy blocks first
   const int h = blockIdx.y, b = blockIdx.z, S = p.S;
   const __half* Q = p.q + b * p.qs_b + h * p.qs_h + (size_t)qblk * BM * p.qs_s;
   const __half* K = p.k + b * p.ks_b + h * p.ks_h;
   const __half* V = p.v + b * p.vs_b + h * p.vs_h;
-  const float scale_log2 = p.scale * 1.4426950408889634f;
+  const float scale_log2 = p.scale * kLog2e;
 
   auto swz = [](int r, int c) { return (c ^ (r & 7)) * 8; };
 
   // ---- prologue: Q tile + KV tile 0 ----
 #pragma unroll
   for (int i = 0; i < Q_CP; ++i) {
-    int idx = tid + i * NT, r = idx / CD, c = idx % CD;
+    int idx = tid + i * NTH, r = idx / CD, c = idx % CD;
     bool ok = qblk * BM + r < S;
     cp_async16_zfill(&Qs[r * D + swz(r, c)], ok ? Q + (size_t)r * p.qs_s + c * 8 : p.q, ok);
   }
   auto load_kv = [&](int stage, int j) {
 #pragma unroll
     for (int i = 0; i < KV_CP; ++i) {
-      int idx = tid + i * NT, r = idx / CD, c = idx % CD;
+      int idx = tid + i * NTH, r = idx / CD, c = idx % CD;
       int key = j * BN + r; bool ok = key < S;
-      cp_async16_zfill(&Ks[stage * BN * D + r * D + swz(r, c)], ok ? K + (size_t)key * p.ks_s + c * 8 : p.k, ok);
-      cp_async16_zfill(&Vs[stage * BN * D + r * D + swz(r, c)], ok ? V + (size_t)key * p.vs_s + c * 8 : p.v, ok);
+      cp_async16_zfill(&Ks[stage * KV_TILE + r * D + swz(r, c)], ok ? K + (size_t)key * p.ks_s + c * 8 : p.k, ok);
+      cp_async16_zfill(&Vs[stage * KV_TILE + r * D + swz(r, c)], ok ? V + (size_t)key * p.vs_s + c * 8 : p.v, ok);
     }
   };
   load_kv(0, 0);
@@ -114,16 +131,16 @@ flash_attn_fwd(const AttnParams p) {
   cp_async_wait<0>();
   __syncthreads();
 
-  uint32_t qa[KT][4];                                          // Q stays in registers for the whole loop
+  uint32_t qa[S_KT][4];                                        // Q stays in registers for the whole loop
 #pragma unroll
-  for (int kk = 0; kk < KT; ++kk) {
+  for (int kk = 0; kk < S_KT; ++kk) {
     int r = w * 16 + (lane & 7) + 8 * (qd & 1), c = 2 * kk + (qd >> 1);
     ldmatrix_x4(qa[kk][0], qa[kk][1], qa[kk][2], qa[kk][3], &Qs[r * D + swz(r, c)]);
   }
 
-  float o[NO][4] = {};
+  float o[O_NT][4] = {};
   float mrow[2] = {-INFINITY, -INFINITY}, lrow[2] = {0.f, 0.f};
-  const int row0 = qblk * BM + w * 16 + (lane >> 2);           // global query row of c0/c1 (c2/c3: +8)
+  const int row0 = qblk * BM + w * 16 + g;                     // global query row of c0/c1 (c2/c3: +8)
 
   int nkv = cdiv(S, BN);
   if (CAUSAL) nkv = min(nkv, cdiv(min((qblk + 1) * BM, S), BN));   // skip tiles fully above the diagonal
@@ -134,15 +151,15 @@ flash_attn_fwd(const AttnParams p) {
     if (j + 1 < nkv) load_kv((j + 1) & 1, j + 1);              // prefetch next tile; overlaps with the math below
     cp_async_commit();
 
-    const __half* k_s = Ks + (j & 1) * BN * D;
-    const __half* v_s = Vs + (j & 1) * BN * D;
+    const __half* k_s = Ks + (j & 1) * KV_TILE;                // j & 1 = smem stage holding tile j
+    const __half* v_s = Vs + (j & 1) * KV_TILE;
 
     // ---- S = Q K^T (per warp: 16 x BN) ----
-    float s[NS][4] = {};
+    float s[S_NT][4] = {};
 #pragma unroll
-    for (int kk = 0; kk < KT; ++kk) {
+    for (int kk = 0; kk < S_KT; ++kk) {
 #pragma unroll
-      for (int nj = 0; nj < BN / 16; ++nj) {
+      for (int nj = 0; nj < S_NT / 2; ++nj) {                  // pairs of n8 tiles: one ldmatrix.x4 of K feeds two mma
         uint32_t b0[2], b1[2];
         int r = nj * 16 + (lane & 7) + 8 * (qd >> 1), c = 2 * kk + (qd & 1);
         ldmatrix_x4(b0[0], b0[1], b1[0], b1[1], &k_s[r * D + swz(r, c)]);
@@ -154,13 +171,14 @@ flash_attn_fwd(const AttnParams p) {
     // ---- scale to log2 domain, mask ----
     const bool need_mask = ((j + 1) * BN > S) || (CAUSAL && (j * BN + BN - 1 > qblk * BM));
 #pragma unroll
-    for (int nt = 0; nt < NS; ++nt)
+    for (int nt = 0; nt < S_NT; ++nt)
 #pragma unroll
       for (int e = 0; e < 4; ++e) {
         float x = s[nt][e] * scale_log2;
         if (need_mask) {
-          int col = j * BN + nt * 8 + 2 * (lane & 3) + (e & 1);
-          int row = row0 + 8 * (e >> 1);
+          const int t = lane & 3;                              // accumulator column pair: cols 2t, 2t+1
+          int col = j * BN + nt * 8 + 2 * t + (e & 1);         // e & 1: column 2t or 2t+1
+          int row = row0 + 8 * (e >> 1);                       // e >> 1: row g or g+8
           if (col >= S || (CAUSAL && col > row)) x = -INFINITY;
         }
         s[nt][e] = x;
@@ -169,13 +187,14 @@ flash_attn_fwd(const AttnParams p) {
     // ---- online softmax ----
     float mx[2] = {-INFINITY, -INFINITY};
 #pragma unroll
-    for (int nt = 0; nt < NS; ++nt) {
+    for (int nt = 0; nt < S_NT; ++nt) {
       mx[0] = fmaxf(mx[0], fmaxf(s[nt][0], s[nt][1]));
       mx[1] = fmaxf(mx[1], fmaxf(s[nt][2], s[nt][3]));
     }
     float msafe[2], alpha[2];
 #pragma unroll
     for (int hh = 0; hh < 2; ++hh) {
+      // 0xffffffffu: all 32 lanes take part; xor 1, 2 stays inside the quad of 4 lanes sharing rows g, g+8
       mx[hh] = fmaxf(mx[hh], __shfl_xor_sync(0xffffffffu, mx[hh], 1));
       mx[hh] = fmaxf(mx[hh], __shfl_xor_sync(0xffffffffu, mx[hh], 2));
       const float mnew = fmaxf(mrow[hh], mx[hh]);
@@ -185,25 +204,25 @@ flash_attn_fwd(const AttnParams p) {
       lrow[hh] *= alpha[hh];
     }
 #pragma unroll
-    for (int nt = 0; nt < NS; ++nt) {
+    for (int nt = 0; nt < S_NT; ++nt) {
       s[nt][0] = fast_exp2(s[nt][0] - msafe[0]); s[nt][1] = fast_exp2(s[nt][1] - msafe[0]);
       s[nt][2] = fast_exp2(s[nt][2] - msafe[1]); s[nt][3] = fast_exp2(s[nt][3] - msafe[1]);
       lrow[0] += s[nt][0] + s[nt][1];
       lrow[1] += s[nt][2] + s[nt][3];
     }
 #pragma unroll
-    for (int dt = 0; dt < NO; ++dt) {
+    for (int dt = 0; dt < O_NT; ++dt) {
       o[dt][0] *= alpha[0]; o[dt][1] *= alpha[0];
       o[dt][2] *= alpha[1]; o[dt][3] *= alpha[1];
     }
 
     // ---- O += P V : P is repacked from S accumulators (no smem round trip) ----
 #pragma unroll
-    for (int kc = 0; kc < BN / 16; ++kc) {
+    for (int kc = 0; kc < O_KT; ++kc) {
       uint32_t pa[4] = {pack_half2(s[2 * kc][0], s[2 * kc][1]), pack_half2(s[2 * kc][2], s[2 * kc][3]),
                         pack_half2(s[2 * kc + 1][0], s[2 * kc + 1][1]), pack_half2(s[2 * kc + 1][2], s[2 * kc + 1][3])};
 #pragma unroll
-      for (int dj = 0; dj < D / 16; ++dj) {
+      for (int dj = 0; dj < O_NT / 2; ++dj) {                  // pairs of n8 tiles: one ldmatrix.x4.trans of V feeds two mma
         uint32_t v0[2], v1[2];
         int r = kc * 16 + (lane & 7) + 8 * (qd & 1), c = 2 * dj + (qd >> 1);
         ldmatrix_x4_trans(v0[0], v0[1], v1[0], v1[1], &v_s[r * D + swz(r, c)]);
@@ -217,29 +236,30 @@ flash_attn_fwd(const AttnParams p) {
 #pragma unroll
   for (int hh = 0; hh < 2; ++hh) {
     float l = lrow[hh];
-    l += __shfl_xor_sync(0xffffffffu, l, 1);
+    l += __shfl_xor_sync(0xffffffffu, l, 1);                   // all lanes; quad reduction of the row sum
     l += __shfl_xor_sync(0xffffffffu, l, 2);
     const float inv = l > 0.f ? 1.f / l : 0.f;
     const int row = row0 + 8 * hh;
     if (row < S) {
+      const int t = lane & 3;                                  // accumulator column pair: cols 2t, 2t+1
       __half* orow = p.o + b * p.os_b + h * p.os_h + (size_t)row * p.os_s;
 #pragma unroll
-      for (int dt = 0; dt < NO; ++dt)
-        *reinterpret_cast<uint32_t*>(orow + dt * 8 + 2 * (lane & 3)) =
+      for (int dt = 0; dt < O_NT; ++dt)
+        *reinterpret_cast<uint32_t*>(orow + dt * 8 + 2 * t) =
             pack_half2(o[dt][2 * hh] * inv, o[dt][2 * hh + 1] * inv);
-      if (p.lse && (lane & 3) == 0)
-        p.lse[((size_t)b * p.H + h) * S + row] = (mrow[hh] + log2f(l)) * 0.6931471805599453f;
+      if (p.lse && t == 0)
+        p.lse[((size_t)b * p.H + h) * S + row] = (mrow[hh] + log2f(l)) * kLn2;
     }
   }
 }
 
 template <int D, int BM, int BN, bool CAUSAL>
 inline void launch_flash_t(const AttnParams& p, cudaStream_t s) {
-  constexpr size_t smem = (size_t)(BM * D + 4 * BN * D) * sizeof(__half);
+  constexpr size_t smem = flash_smem_bytes<D, BM, BN>();
   auto kern = flash_attn_fwd<D, BM, BN, CAUSAL>;
   static const bool smem_ok = opt_in_smem(kern, smem); (void)smem_ok;
   dim3 grid(cdiv(p.S, BM), p.H, p.B);
-  kern<<<grid, BM * 2, smem, s>>>(p);
+  kern<<<grid, BM * 2, smem, s>>>(p);                          // BM * 2 = NTH threads (BM/16 warps)
 }
 
 // Tile variants (explored in results/attn_tuning.csv): 0 = BM64/BN64, 1 = BM64/BN32, 2 = BM128/BN64, 3 = BM128/BN32.
