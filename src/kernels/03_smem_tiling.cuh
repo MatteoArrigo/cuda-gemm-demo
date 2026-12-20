@@ -12,8 +12,8 @@
 #include "common.cuh"
 
 template <int BS>
-__global__ void k03_smem(const float* __restrict__ A, const float* __restrict__ B,
-                         float* __restrict__ C, int M, int N, int K, float alpha, float beta) {
+__global__ void k03_smem(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ C, int M, int N,
+                         int K, float alpha, float beta) {
   __shared__ float As[BS][BS];
   __shared__ float Bs[BS][BS];
   const int tx = threadIdx.x, ty = threadIdx.y;
@@ -24,16 +24,16 @@ __global__ void k03_smem(const float* __restrict__ A, const float* __restrict__ 
   for (int t = 0; t < K; t += BS) {
     As[ty][tx] = A[row * K + (t + tx)];
     Bs[ty][tx] = B[(t + ty) * N + col];
-    __syncthreads();                      // tile fully loaded before anyone reads it
-#pragma unroll
+    __syncthreads(); // tile fully loaded before anyone reads it
+    #pragma unroll
     for (int kk = 0; kk < BS; ++kk) acc += As[ty][kk] * Bs[kk][tx];
-    __syncthreads();                      // everyone done reading before the next overwrite
+    __syncthreads(); // everyone done reading before the next overwrite
   }
   C[row * N + col] = alpha * acc + beta * C[row * N + col];
 }
 
-inline void launch_k03(const float* A, const float* B, float* C, int M, int N, int K,
-                       float alpha, float beta, cudaStream_t s) {
+inline void launch_k03(const float* A, const float* B, float* C, int M, int N, int K, float alpha, float beta,
+                       cudaStream_t s) {
   constexpr int BS = 32;
   dim3 block(BS, BS), grid(cdiv(N, BS), cdiv(M, BS));
   k03_smem<BS><<<grid, block, 0, s>>>(A, B, C, M, N, K, alpha, beta);

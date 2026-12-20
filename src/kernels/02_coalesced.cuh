@@ -10,8 +10,8 @@
 #include "common.cuh"
 
 template <int BS>
-__global__ void k02_coalesced(const float* __restrict__ A, const float* __restrict__ B,
-                              float* __restrict__ C, int M, int N, int K, float alpha, float beta) {
+__global__ void k02_coalesced(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ C, int M,
+                              int N, int K, float alpha, float beta) {
   const int col = blockIdx.x * BS + threadIdx.x;
   const int row = blockIdx.y * BS + threadIdx.y;
   if (row < M && col < N) {
@@ -21,8 +21,8 @@ __global__ void k02_coalesced(const float* __restrict__ A, const float* __restri
   }
 }
 
-inline void launch_k02(const float* A, const float* B, float* C, int M, int N, int K,
-                       float alpha, float beta, cudaStream_t s) {
+inline void launch_k02(const float* A, const float* B, float* C, int M, int N, int K, float alpha, float beta,
+                       cudaStream_t s) {
   constexpr int BS = 32;
   dim3 block(BS, BS), grid(cdiv(N, BS), cdiv(M, BS));
   k02_coalesced<BS><<<grid, block, 0, s>>>(A, B, C, M, N, K, alpha, beta);

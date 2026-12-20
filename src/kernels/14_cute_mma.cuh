@@ -28,33 +28,35 @@ using namespace cute;
 
 constexpr int ilog2(int x) { return x <= 1 ? 0 : 1 + ilog2(x / 2); }
 
-template <int BM_, int BN_, int BK_, int WM_, int WN_, int STAGES_>
-struct Cfg {
+template <int BM_, int BN_, int BK_, int WM_, int WN_, int STAGES_> struct Cfg {
   static constexpr int WARPS_M = BM_ / WM_, WARPS_N = BN_ / WN_, NT = WARPS_M * WARPS_N * 32, STAGES = STAGES_;
   static_assert(BK_ == 32 || BK_ == 64, "A swizzle derived for BK = 32 or 64");
   static_assert(BN_ >= 64 && (BN_ & (BN_ - 1)) == 0, "B swizzle needs a power-of-two BN >= 64");
-  using BM = Int<BM_>; using BN = Int<BN_>; using BK = Int<BK_>;
+  using BM = Int<BM_>;
+  using BN = Int<BN_>;
+  using BK = Int<BK_>;
 
   // ---- shared memory: swizzled atoms tiled to (tile, STAGES) ----
   using SwA = std::conditional_t<BK_ == 32, Swizzle<2, 3, 3>, Swizzle<3, 3, 3>>;
   using SmemLayoutA = decltype(tile_to_shape(composition(SwA{}, Layout<Shape<_8, BK>, Stride<BK, _1>>{}),
-                                             make_shape(BM{}, BK{}, Int<STAGES_>{})));                  // (BM,BK,S) K-major
-  using SmemLayoutB = decltype(tile_to_shape(composition(Swizzle<3, 3, ilog2(BN_) - 3>{}, Layout<Shape<BN, _8>, Stride<_1, BN>>{}),
-                                             make_shape(BN{}, BK{}, Int<STAGES_>{})));                  // (BN,BK,S) N-major
+                                             make_shape(BM{}, BK{}, Int<STAGES_>{}))); // (BM,BK,S) K-major
+  using SmemLayoutB =
+      decltype(tile_to_shape(composition(Swizzle<3, 3, ilog2(BN_) - 3>{}, Layout<Shape<BN, _8>, Stride<_1, BN>>{}),
+                             make_shape(BN{}, BK{}, Int<STAGES_>{}))); // (BN,BK,S) N-major
 
   // ---- global -> shared: cp.async.cg 16 B (8 halves) per thread per copy ----
   using G2S = Copy_Atom<SM80_CP_ASYNC_CACHEGLOBAL<uint128_t>, half_t>;
-  static constexpr int CA = BK_ / 8, CB = BN_ / 8;                       // 16-byte chunks per smem row
+  static constexpr int CA = BK_ / 8, CB = BN_ / 8; // 16-byte chunks per smem row
   using G2SCopyA = decltype(make_tiled_copy(G2S{}, Layout<Shape<Int<NT / CA>, Int<CA>>, Stride<Int<CA>, _1>>{},
-                                            Layout<Shape<_1, _8>>{}));    // threads walk k fastest (coalesced rows of A)
+                                            Layout<Shape<_1, _8>>{})); // threads walk k fastest (coalesced rows of A)
   using G2SCopyB = decltype(make_tiled_copy(G2S{}, Layout<Shape<Int<CB>, Int<NT / CB>>, Stride<_1, Int<CB>>>{},
-                                            Layout<Shape<_8, _1>>{}));    // threads walk n fastest (coalesced rows of B)
+                                            Layout<Shape<_8, _1>>{})); // threads walk n fastest (coalesced rows of B)
 
   // ---- MMA: m16n8k16 F32 += F16 x F16, WARPS_M x WARPS_N warps, contiguous WM x WN warp tiles (see header) ----
   using PermM = Layout<Shape<_16, Int<WARPS_M>, Int<WM_ / 16>>, Stride<_1, Int<WM_>, _16>>;
   using PermN = Layout<Shape<_8, Int<WARPS_N>, Int<WN_ / 8>>, Stride<_1, Int<WN_>, _8>>;
-  using TiledMma = decltype(make_tiled_mma(SM80_16x8x16_F32F16F16F32_TN{}, Layout<Shape<Int<WARPS_M>, Int<WARPS_N>, _1>>{},
-                                           Tile<PermM, PermN, _16>{}));
+  using TiledMma = decltype(make_tiled_mma(SM80_16x8x16_F32F16F16F32_TN{},
+                                           Layout<Shape<Int<WARPS_M>, Int<WARPS_N>, _1>>{}, Tile<PermM, PermN, _16>{}));
   // ---- shared -> registers: ldmatrix.x4 for A, ldmatrix.x4.trans for B (B is N-major in smem) ----
   using S2RA = Copy_Atom<SM75_U32x4_LDSM_N, half_t>;
   using S2RB = Copy_Atom<SM75_U16x8_LDSM_T, half_t>;
@@ -63,40 +65,46 @@ struct Cfg {
 };
 
 template <class C>
-__global__ void __launch_bounds__(C::NT) k14_cute_gemm(const half_t* __restrict__ A, const half_t* __restrict__ B,
-                                                      float* __restrict__ Cm, int M, int N, int K, float alpha, float beta) {
+__global__ void __launch_bounds__(C::NT)
+    k14_cute_gemm(const half_t* __restrict__ A, const half_t* __restrict__ B, float* __restrict__ Cm, int M, int N,
+                  int K, float alpha, float beta) {
   // Global tensors, all row-major as in the rest of the repo. B[k][n] is viewed as an (N, K) tensor with stride (1, N).
   Tensor mA = make_tensor(make_gmem_ptr(A), make_shape(M, K), make_stride(K, Int<1>{}));
   Tensor mB = make_tensor(make_gmem_ptr(B), make_shape(N, K), make_stride(Int<1>{}, N));
   Tensor mC = make_tensor(make_gmem_ptr(Cm), make_shape(M, N), make_stride(N, Int<1>{}));
   auto tiler = make_shape(typename C::BM{}, typename C::BN{}, typename C::BK{});
   auto coord = make_coord(blockIdx.y, blockIdx.x, _);
-  Tensor gA = local_tile(mA, tiler, coord, Step<_1, X, _1>{});           // (BM, BK, k_tiles)
-  Tensor gB = local_tile(mB, tiler, coord, Step<X, _1, _1>{});           // (BN, BK, k_tiles)
-  Tensor gC = local_tile(mC, tiler, coord, Step<_1, _1, X>{});           // (BM, BN)
+  Tensor gA = local_tile(mA, tiler, coord, Step<_1, X, _1>{}); // (BM, BK, k_tiles)
+  Tensor gB = local_tile(mB, tiler, coord, Step<X, _1, _1>{}); // (BN, BK, k_tiles)
+  Tensor gC = local_tile(mC, tiler, coord, Step<_1, _1, X>{}); // (BM, BN)
 
   extern __shared__ __align__(128) char smem_raw[];
   half_t* smem = reinterpret_cast<half_t*>(smem_raw);
-  Tensor sA = make_tensor(make_smem_ptr(smem), typename C::SmemLayoutA{});                                     // (BM,BK,S)
-  Tensor sB = make_tensor(make_smem_ptr(smem + cosize(typename C::SmemLayoutA{})), typename C::SmemLayoutB{}); // (BN,BK,S)
+  Tensor sA = make_tensor(make_smem_ptr(smem), typename C::SmemLayoutA{}); // (BM,BK,S)
+  Tensor sB =
+      make_tensor(make_smem_ptr(smem + cosize(typename C::SmemLayoutA{})), typename C::SmemLayoutB{}); // (BN,BK,S)
 
-  typename C::G2SCopyA g2s_a; typename C::G2SCopyB g2s_b;
-  auto ta = g2s_a.get_slice(threadIdx.x); auto tb = g2s_b.get_slice(threadIdx.x);
-  Tensor tAgA = ta.partition_S(gA);                                       // (CPY, CPY_M, CPY_K, k)
-  Tensor tAsA = ta.partition_D(sA);                                       // (CPY, CPY_M, CPY_K, S)
+  typename C::G2SCopyA g2s_a;
+  typename C::G2SCopyB g2s_b;
+  auto ta = g2s_a.get_slice(threadIdx.x);
+  auto tb = g2s_b.get_slice(threadIdx.x);
+  Tensor tAgA = ta.partition_S(gA); // (CPY, CPY_M, CPY_K, k)
+  Tensor tAsA = ta.partition_D(sA); // (CPY, CPY_M, CPY_K, S)
   Tensor tBgB = tb.partition_S(gB);
   Tensor tBsB = tb.partition_D(sB);
 
   typename C::TiledMma mma;
   auto thr = mma.get_slice(threadIdx.x);
-  Tensor tCrA = thr.partition_fragment_A(sA(_, _, 0));                    // (MMA, MMA_M, MMA_K) registers
+  Tensor tCrA = thr.partition_fragment_A(sA(_, _, 0)); // (MMA, MMA_M, MMA_K) registers
   Tensor tCrB = thr.partition_fragment_B(sB(_, _, 0));
   Tensor tCgC = thr.partition_C(gC);
   Tensor acc = thr.partition_fragment_C(gC);
   clear(acc);
 
-  auto s2r_a = make_tiled_copy_A(typename C::S2RA{}, mma); auto sa = s2r_a.get_slice(threadIdx.x);
-  auto s2r_b = make_tiled_copy_B(typename C::S2RB{}, mma); auto sb = s2r_b.get_slice(threadIdx.x);
+  auto s2r_a = make_tiled_copy_A(typename C::S2RA{}, mma);
+  auto sa = s2r_a.get_slice(threadIdx.x);
+  auto s2r_b = make_tiled_copy_B(typename C::S2RB{}, mma);
+  auto sb = s2r_b.get_slice(threadIdx.x);
   Tensor tXsA = sa.partition_S(sA);
   Tensor tXrA = sa.retile_D(tCrA);
   Tensor tXsB = sb.partition_S(sB);
@@ -106,18 +114,24 @@ __global__ void __launch_bounds__(C::NT) k14_cute_gemm(const half_t* __restrict_
   const int k_tiles = size<3>(tAgA);
   CUTE_UNROLL
   for (int s = 0; s < S - 1; ++s) {
-    if (s < k_tiles) { copy(g2s_a, tAgA(_, _, _, s), tAsA(_, _, _, s)); copy(g2s_b, tBgB(_, _, _, s), tBsB(_, _, _, s)); }
+    if (s < k_tiles) {
+      copy(g2s_a, tAgA(_, _, _, s), tAsA(_, _, _, s));
+      copy(g2s_b, tBgB(_, _, _, s), tBsB(_, _, _, s));
+    }
     cute::cp_async_fence();
   }
   for (int kt = 0; kt < k_tiles; ++kt) {
     cute::cp_async_wait<S - 2>();
-    __syncthreads();                                   // tile kt visible to all warps; slot (kt-1)%S free for reuse
+    __syncthreads(); // tile kt visible to all warps; slot (kt-1)%S free for reuse
     const int nx = kt + S - 1;
-    if (nx < k_tiles) { copy(g2s_a, tAgA(_, _, _, nx), tAsA(_, _, _, nx % S)); copy(g2s_b, tBgB(_, _, _, nx), tBsB(_, _, _, nx % S)); }
+    if (nx < k_tiles) {
+      copy(g2s_a, tAgA(_, _, _, nx), tAsA(_, _, _, nx % S));
+      copy(g2s_b, tBgB(_, _, _, nx), tBsB(_, _, _, nx % S));
+    }
     cute::cp_async_fence();
     const int st = kt % S;
     CUTE_UNROLL
-    for (int kb = 0; kb < size<2>(tCrA); ++kb) {        // BK / 16 k-steps
+    for (int kb = 0; kb < size<2>(tCrA); ++kb) { // BK / 16 k-steps
       copy(s2r_a, tXsA(_, _, kb, st), tXrA(_, _, kb));
       copy(s2r_b, tXsB(_, _, kb, st), tXrB(_, _, kb));
       gemm(mma, tCrA(_, _, kb), tCrB(_, _, kb), acc);
@@ -129,12 +143,14 @@ __global__ void __launch_bounds__(C::NT) k14_cute_gemm(const half_t* __restrict_
 }
 
 template <int BM, int BN, int BK, int WM, int WN, int STAGES>
-inline void launch(const __half* A, const __half* B, float* C, int M, int N, int K, float alpha, float beta, cudaStream_t s) {
+inline void launch(const __half* A, const __half* B, float* C, int M, int N, int K, float alpha, float beta,
+                   cudaStream_t s) {
   using Cf = Cfg<BM, BN, BK, WM, WN, STAGES>;
   auto kern = k14_cute_gemm<Cf>;
-  static const bool ok = opt_in_smem(kern, Cf::kSmemBytes); (void)ok;
+  static const bool ok = opt_in_smem(kern, Cf::kSmemBytes);
+  (void)ok;
   dim3 grid(N / BN, M / BM);
-  kern<<<grid, Cf::NT, Cf::kSmemBytes, s>>>(reinterpret_cast<const half_t*>(A), reinterpret_cast<const half_t*>(B), C, M, N, K,
-                                           alpha, beta);
+  kern<<<grid, Cf::NT, Cf::kSmemBytes, s>>>(reinterpret_cast<const half_t*>(A), reinterpret_cast<const half_t*>(B), C,
+                                            M, N, K, alpha, beta);
 }
-}  // namespace k14
+} // namespace k14

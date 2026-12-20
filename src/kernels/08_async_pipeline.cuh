@@ -30,19 +30,19 @@
 
 template <int BM, int BN, int BK, int WM, int WN, int STAGES, int PAD>
 __global__ void __launch_bounds__((BM / WM) * (BN / WN) * 32)
-k08_async(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ C,
-          int M, int N, int K, float alpha, float beta) {
+    k08_async(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ C, int M, int N, int K,
+              float alpha, float beta) {
   constexpr int WARPS_N = BN / WN, NT = (BM / WM) * WARPS_N * 32;
   constexpr int LANES_N = 8, LANES_M = 4;
   constexpr int WMITER = WM / (LANES_M * 4), WNITER = WN / (LANES_N * 4);
-  constexpr int BKP = BK + PAD;                     // padded row stride of the A tile (floats), see header
+  constexpr int BKP = BK + PAD; // padded row stride of the A tile (floats), see header
   constexpr int A_STAGE = BM * BKP, B_STAGE = BK * BN;
-  constexpr int A_F4 = BM * BK / 4 / NT, B_F4 = BK * BN / 4 / NT;     // float4 copies per thread
+  constexpr int A_F4 = BM * BK / 4 / NT, B_F4 = BK * BN / 4 / NT; // float4 copies per thread
   static_assert(BM * BK / 4 % NT == 0 && BK * BN / 4 % NT == 0, "tile copies must divide evenly");
   static_assert(BK % 4 == 0, "k is consumed 4 at a time");
   extern __shared__ __align__(16) float smem[];
-  float* As = smem;                           // [STAGES][BM][BK]
-  float* Bs = smem + STAGES * A_STAGE;        // [STAGES][BK][BN]
+  float* As = smem;                    // [STAGES][BM][BK]
+  float* Bs = smem + STAGES * A_STAGE; // [STAGES][BK][BN]
 
   const int tid = threadIdx.x, w = tid / 32, l = tid % 32;
   const int warp_m = w / WARPS_N, warp_n = w % WARPS_N;
@@ -52,12 +52,12 @@ k08_async(const float* __restrict__ A, const float* __restrict__ B, float* __res
 
   // Issue the async copies of K-tile `kt` into ring slot `slot`.
   auto load_tile = [&](int slot, int kt) {
-#pragma unroll
+    #pragma unroll
     for (int i = 0; i < A_F4; ++i) {
       int idx = tid + i * NT, row = idx / (BK / 4), c4 = idx % (BK / 4);
       cp_async16(&As[slot * A_STAGE + row * BKP + c4 * 4], &Ablk[(size_t)row * K + kt * BK + c4 * 4]);
     }
-#pragma unroll
+    #pragma unroll
     for (int i = 0; i < B_F4; ++i) {
       int idx = tid + i * NT, row = idx / (BN / 4), c4 = idx % (BN / 4);
       cp_async16(&Bs[slot * B_STAGE + row * BN + c4 * 4], &Bblk[(size_t)(kt * BK + row) * N + c4 * 4]);
@@ -65,7 +65,7 @@ k08_async(const float* __restrict__ A, const float* __restrict__ B, float* __res
   };
 
   const int numK = K / BK;
-#pragma unroll
+  #pragma unroll
   for (int s = 0; s < STAGES - 1; ++s) {
     if (s < numK) load_tile(s, s);
     cp_async_commit();
@@ -80,38 +80,38 @@ k08_async(const float* __restrict__ A, const float* __restrict__ B, float* __res
 
     const float* a = As + (kt % STAGES) * A_STAGE;
     const float* b = Bs + (kt % STAGES) * B_STAGE;
-#pragma unroll
+    #pragma unroll
     for (int kk = 0; kk < BK; kk += 4) {
-      float ra[WMITER * 4][4];                 // [row][k offset 0..3]
-#pragma unroll
+      float ra[WMITER * 4][4]; // [row][k offset 0..3]
+      #pragma unroll
       for (int wm = 0; wm < WMITER; ++wm)
-#pragma unroll
+        #pragma unroll
         for (int i = 0; i < 4; ++i)
-          *reinterpret_cast<float4*>(ra[wm * 4 + i]) = *reinterpret_cast<const float4*>(
-              &a[(warp_m * WM + wm * (LANES_M * 4) + lane_m * 4 + i) * BKP + kk]);
-#pragma unroll
+          *reinterpret_cast<float4*>(ra[wm * 4 + i]) =
+              *reinterpret_cast<const float4*>(&a[(warp_m * WM + wm * (LANES_M * 4) + lane_m * 4 + i) * BKP + kk]);
+      #pragma unroll
       for (int j = 0; j < 4; ++j) {
         float rb[WNITER][4];
-#pragma unroll
+        #pragma unroll
         for (int wn = 0; wn < WNITER; ++wn)
-          *reinterpret_cast<float4*>(rb[wn]) = *reinterpret_cast<const float4*>(
-              &b[(kk + j) * BN + warp_n * WN + wn * (LANES_N * 4) + lane_n * 4]);
-#pragma unroll
+          *reinterpret_cast<float4*>(rb[wn]) =
+              *reinterpret_cast<const float4*>(&b[(kk + j) * BN + warp_n * WN + wn * (LANES_N * 4) + lane_n * 4]);
+        #pragma unroll
         for (int wm = 0; wm < WMITER; ++wm)
-#pragma unroll
+          #pragma unroll
           for (int wn = 0; wn < WNITER; ++wn)
-#pragma unroll
+            #pragma unroll
             for (int i = 0; i < 4; ++i)
-#pragma unroll
+              #pragma unroll
               for (int c = 0; c < 4; ++c) acc[wm][wn][i][c] += ra[wm * 4 + i][j] * rb[wn][c];
       }
     }
   }
-#pragma unroll
+  #pragma unroll
   for (int wm = 0; wm < WMITER; ++wm)
-#pragma unroll
+    #pragma unroll
     for (int wn = 0; wn < WNITER; ++wn)
-#pragma unroll
+      #pragma unroll
       for (int i = 0; i < 4; ++i) {
         const int r = blockIdx.y * BM + warp_m * WM + wm * (LANES_M * 4) + lane_m * 4 + i;
         const int c = blockIdx.x * BN + warp_n * WN + wn * (LANES_N * 4) + lane_n * 4;
@@ -126,12 +126,13 @@ k08_async(const float* __restrict__ A, const float* __restrict__ B, float* __res
 }
 
 template <int STAGES, int PAD = 0>
-inline void launch_k08(const float* A, const float* B, float* C, int M, int N, int K,
-                       float alpha, float beta, cudaStream_t s) {
+inline void launch_k08(const float* A, const float* B, float* C, int M, int N, int K, float alpha, float beta,
+                       cudaStream_t s) {
   constexpr int BM = 128, BN = 128, BK = 16, WM = 32, WN = 64;
   constexpr size_t smem = (size_t)STAGES * (BM * (BK + PAD) + BK * BN) * sizeof(float);
   auto kern = k08_async<BM, BN, BK, WM, WN, STAGES, PAD>;
-  static const bool smem_ok = opt_in_smem(kern, smem); (void)smem_ok;
+  static const bool smem_ok = opt_in_smem(kern, smem);
+  (void)smem_ok;
   dim3 grid(cdiv(N, BN), cdiv(M, BM));
   kern<<<grid, (BM / WM) * (BN / WN) * 32, smem, s>>>(A, B, C, M, N, K, alpha, beta);
 }

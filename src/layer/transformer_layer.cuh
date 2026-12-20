@@ -19,46 +19,61 @@
 #include "common.cuh"
 #include "kernels/10_mma_ptx.cuh"
 
-struct LayerDims { int B, S, H, D; int dm() const { return H * D; } int dff() const { return 4 * H * D; } int T() const { return B * S; } };
+struct LayerDims {
+  int B, S, H, D;
+  int dm() const { return H * D; }
+  int dff() const { return 4 * H * D; }
+  int T() const { return B * S; }
+};
 
-struct LayerWeights {      // all FP16, row-major [in][out]
+struct LayerWeights { // all FP16, row-major [in][out]
   __half *ln1_g, *ln1_b, *ln2_g, *ln2_b;
   __half *wqkv, *bqkv, *wo, *bo, *w1, *b1, *w2, *b2;
 };
 
 struct LayerBuffers {
-  __half *h, *qkv, *attn, *x2, *ff;      // scratch
-  __half* attn_ws;                       // unfused-attention score workspace (library path only)
+  __half *h, *qkv, *attn, *x2, *ff; // scratch
+  __half* attn_ws;                  // unfused-attention score workspace (library path only)
 };
 
 // ---- LayerNorm: one block per row, dm/8 threads, 8 halves (one 16-byte vector) per thread, FP32 statistics ----
-__global__ void layernorm_kernel(const __half* __restrict__ x, const __half* __restrict__ g, const __half* __restrict__ b,
-                                 __half* __restrict__ y, int dm) {
+__global__ void layernorm_kernel(const __half* __restrict__ x, const __half* __restrict__ g,
+                                 const __half* __restrict__ b, __half* __restrict__ y, int dm) {
   const size_t row = blockIdx.x;
   const int t = threadIdx.x, nw = blockDim.x / 32;
   __shared__ float red[32];
   uint4 raw = reinterpret_cast<const uint4*>(x + row * dm)[t];
   const __half* hv = reinterpret_cast<const __half*>(&raw);
-  float v[8]; float sum = 0.f;
-#pragma unroll
-  for (int i = 0; i < 8; ++i) { v[i] = __half2float(hv[i]); sum += v[i]; }
+  float v[8];
+  float sum = 0.f;
+  #pragma unroll
+  for (int i = 0; i < 8; ++i) {
+    v[i] = __half2float(hv[i]);
+    sum += v[i];
+  }
   auto bsum = [&](float a) {
     for (int o = 16; o; o >>= 1) a += __shfl_xor_sync(0xffffffffu, a, o);
     if ((t & 31) == 0) red[t >> 5] = a;
     __syncthreads();
-    float r = 0.f; for (int i = 0; i < nw; ++i) r += red[i];
+    float r = 0.f;
+    for (int i = 0; i < nw; ++i) r += red[i];
     __syncthreads();
     return r;
   };
   const float mean = bsum(sum) / dm;
   float sq = 0.f;
-#pragma unroll
-  for (int i = 0; i < 8; ++i) { float d = v[i] - mean; sq += d * d; }
+  #pragma unroll
+  for (int i = 0; i < 8; ++i) {
+    float d = v[i] - mean;
+    sq += d * d;
+  }
   const float rstd = rsqrtf(bsum(sq) / dm + 1e-5f);
   uint4 gr = reinterpret_cast<const uint4*>(g)[t], br = reinterpret_cast<const uint4*>(b)[t];
-  const __half* gv = reinterpret_cast<const __half*>(&gr); const __half* bv = reinterpret_cast<const __half*>(&br);
-  uint4 out; __half* ov = reinterpret_cast<__half*>(&out);
-#pragma unroll
+  const __half* gv = reinterpret_cast<const __half*>(&gr);
+  const __half* bv = reinterpret_cast<const __half*>(&br);
+  uint4 out;
+  __half* ov = reinterpret_cast<__half*>(&out);
+  #pragma unroll
   for (int i = 0; i < 8; ++i) ov[i] = __float2half((v[i] - mean) * rstd * __half2float(gv[i]) + __half2float(bv[i]));
   reinterpret_cast<uint4*>(y + row * dm)[t] = out;
 }
@@ -68,16 +83,20 @@ inline void layernorm(const __half* x, const __half* g, const __half* b, __half*
 
 // ---- separate epilogue kernels, used only by the library-composition baseline ----
 // y = [gelu](y + bias) [+ residual]   (in place on y; FP16)
-__global__ void bias_act_res_kernel(__half* __restrict__ y, const __half* __restrict__ bias, const __half* __restrict__ res,
-                                    int N, size_t total8, bool gelu) {
+__global__ void bias_act_res_kernel(__half* __restrict__ y, const __half* __restrict__ bias,
+                                    const __half* __restrict__ res, int N, size_t total8, bool gelu) {
   size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x;
   if (i >= total8) return;
   uint4 yr = reinterpret_cast<uint4*>(y)[i];
   __half* yv = reinterpret_cast<__half*>(&yr);
   const int c0 = (int)((i * 8) % N);
-  uint4 rr; const __half* rv = nullptr;
-  if (res) { rr = reinterpret_cast<const uint4*>(res)[i]; rv = reinterpret_cast<const __half*>(&rr); }
-#pragma unroll
+  uint4 rr;
+  const __half* rv = nullptr;
+  if (res) {
+    rr = reinterpret_cast<const uint4*>(res)[i];
+    rv = reinterpret_cast<const __half*>(&rr);
+  }
+  #pragma unroll
   for (int e = 0; e < 8; ++e) {
     float x = __half2float(yv[e]) + __half2float(bias[c0 + e]);
     if (gelu) x = gelu_tanh(x);
@@ -87,20 +106,30 @@ __global__ void bias_act_res_kernel(__half* __restrict__ y, const __half* __rest
   reinterpret_cast<uint4*>(y)[i] = yr;
 }
 
-inline void cublas_gemm_f16out(cublasHandle_t cb, const __half* X, const __half* W, __half* Y, int M, int N, int K, cudaStream_t s) {
+inline void cublas_gemm_f16out(cublasHandle_t cb, const __half* X, const __half* W, __half* Y, int M, int N, int K,
+                               cudaStream_t s) {
   CUBLAS_CHECK(cublasSetStream(cb, s));
-  const float one = 1.f, zero = 0.f;      // row-major Y = X W  <=>  col-major Y^T = W^T X^T
-  CUBLAS_CHECK(cublasGemmEx(cb, CUBLAS_OP_N, CUBLAS_OP_N, N, M, K, &one, W, CUDA_R_16F, N, X, CUDA_R_16F, K, &zero,
-                            Y, CUDA_R_16F, N, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP));
+  const float one = 1.f, zero = 0.f; // row-major Y = X W  <=>  col-major Y^T = W^T X^T
+  CUBLAS_CHECK(cublasGemmEx(cb, CUBLAS_OP_N, CUBLAS_OP_N, N, M, K, &one, W, CUDA_R_16F, N, X, CUDA_R_16F, K, &zero, Y,
+                            CUDA_R_16F, N, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP));
 }
 
 inline AttnParams packed_qkv_params(const LayerDims& d, const LayerBuffers& bf) {
   AttnParams p{};
   const int dm = d.dm();
-  p.q = bf.qkv; p.k = bf.qkv + dm; p.v = bf.qkv + 2 * dm; p.o = bf.attn;
-  p.B = d.B; p.H = d.H; p.S = d.S;
-  p.qs_b = p.ks_b = p.vs_b = (long long)d.S * 3 * dm;  p.qs_h = p.ks_h = p.vs_h = d.D;  p.qs_s = p.ks_s = p.vs_s = 3 * dm;
-  p.os_b = (long long)d.S * dm;                         p.os_h = d.D;                      p.os_s = dm;
+  p.q = bf.qkv;
+  p.k = bf.qkv + dm;
+  p.v = bf.qkv + 2 * dm;
+  p.o = bf.attn;
+  p.B = d.B;
+  p.H = d.H;
+  p.S = d.S;
+  p.qs_b = p.ks_b = p.vs_b = (long long)d.S * 3 * dm;
+  p.qs_h = p.ks_h = p.vs_h = d.D;
+  p.qs_s = p.ks_s = p.vs_s = 3 * dm;
+  p.os_b = (long long)d.S * dm;
+  p.os_h = d.D;
+  p.os_s = dm;
   p.scale = 1.0f / sqrtf((float)d.D);
   return p;
 }
@@ -118,18 +147,22 @@ inline void layer_fused(const LayerDims& d, const LayerWeights& w, const LayerBu
   gemm_f16_out(bf.ff, w.w2, y, T, dm, dff, 4, w.b2, bf.x2, s);
 }
 
-inline void layer_library(cublasHandle_t cb, const LayerDims& d, const LayerWeights& w, const LayerBuffers& bf, const __half* x,
-                          __half* y, cudaStream_t s) {
+inline void layer_library(cublasHandle_t cb, const LayerDims& d, const LayerWeights& w, const LayerBuffers& bf,
+                          const __half* x, __half* y, cudaStream_t s) {
   const int T = d.T(), dm = d.dm(), dff = d.dff();
   auto epi = [&](__half* buf, const __half* bias, const __half* res, int N, bool gelu) {
     size_t total8 = (size_t)T * N / 8;
     bias_act_res_kernel<<<(unsigned)((total8 + 255) / 256), 256, 0, s>>>(buf, bias, res, N, total8, gelu);
   };
   layernorm(x, w.ln1_g, w.ln1_b, bf.h, T, dm, s);
-  cublas_gemm_f16out(cb, bf.h, w.wqkv, bf.qkv, T, 3 * dm, dm, s);  epi(bf.qkv, w.bqkv, nullptr, 3 * dm, false);
+  cublas_gemm_f16out(cb, bf.h, w.wqkv, bf.qkv, T, 3 * dm, dm, s);
+  epi(bf.qkv, w.bqkv, nullptr, 3 * dm, false);
   attention_unfused(cb, packed_qkv_params(d, bf), d.D, true, bf.attn_ws, s);
-  cublas_gemm_f16out(cb, bf.attn, w.wo, bf.x2, T, dm, dm, s);      epi(bf.x2, w.bo, x, dm, false);
+  cublas_gemm_f16out(cb, bf.attn, w.wo, bf.x2, T, dm, dm, s);
+  epi(bf.x2, w.bo, x, dm, false);
   layernorm(bf.x2, w.ln2_g, w.ln2_b, bf.h, T, dm, s);
-  cublas_gemm_f16out(cb, bf.h, w.w1, bf.ff, T, dff, dm, s);        epi(bf.ff, w.b1, nullptr, dff, true);
-  cublas_gemm_f16out(cb, bf.ff, w.w2, y, T, dm, dff, s);           epi(y, w.b2, bf.x2, dm, false);
+  cublas_gemm_f16out(cb, bf.h, w.w1, bf.ff, T, dff, dm, s);
+  epi(bf.ff, w.b1, nullptr, dff, true);
+  cublas_gemm_f16out(cb, bf.ff, w.w2, y, T, dm, dff, s);
+  epi(y, w.b2, bf.x2, dm, false);
 }

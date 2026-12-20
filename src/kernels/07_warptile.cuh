@@ -24,8 +24,8 @@
 
 template <int BM, int BN, int BK, int WM, int WN>
 __global__ void __launch_bounds__((BM / WM) * (BN / WN) * 32)
-k07_warptile(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ C,
-             int M, int N, int K, float alpha, float beta) {
+    k07_warptile(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ C, int M, int N, int K,
+                 float alpha, float beta) {
   constexpr int WARPS_N = BN / WN, NT = (BM / WM) * WARPS_N * 32;
   constexpr int LANES_N = 8, LANES_M = 4;
   constexpr int WMITER = WM / (LANES_M * 4), WNITER = WN / (LANES_N * 4);
@@ -54,32 +54,32 @@ k07_warptile(const float* __restrict__ A, const float* __restrict__ B, float* __
     *reinterpret_cast<float4*>(&Bs[b_row * BN + 4 * b_c4]) =
         *reinterpret_cast<const float4*>(&Bblk[(size_t)(t + b_row) * N + 4 * b_c4]);
     __syncthreads();
-#pragma unroll
+    #pragma unroll
     for (int k = 0; k < BK; ++k) {
-#pragma unroll
+      #pragma unroll
       for (int wm = 0; wm < WMITER; ++wm)
-        *reinterpret_cast<float4*>(ra[wm]) = *reinterpret_cast<const float4*>(
-            &As[k * LDA + warp_m * WM + wm * (LANES_M * 4) + lane_m * 4]);
-#pragma unroll
+        *reinterpret_cast<float4*>(ra[wm]) =
+            *reinterpret_cast<const float4*>(&As[k * LDA + warp_m * WM + wm * (LANES_M * 4) + lane_m * 4]);
+      #pragma unroll
       for (int wn = 0; wn < WNITER; ++wn)
-        *reinterpret_cast<float4*>(rb[wn]) = *reinterpret_cast<const float4*>(
-            &Bs[k * BN + warp_n * WN + wn * (LANES_N * 4) + lane_n * 4]);
-#pragma unroll
+        *reinterpret_cast<float4*>(rb[wn]) =
+            *reinterpret_cast<const float4*>(&Bs[k * BN + warp_n * WN + wn * (LANES_N * 4) + lane_n * 4]);
+      #pragma unroll
       for (int wm = 0; wm < WMITER; ++wm)
-#pragma unroll
+        #pragma unroll
         for (int wn = 0; wn < WNITER; ++wn)
-#pragma unroll
+          #pragma unroll
           for (int i = 0; i < 4; ++i)
-#pragma unroll
+            #pragma unroll
             for (int j = 0; j < 4; ++j) acc[wm][wn][i][j] += ra[wm][i] * rb[wn][j];
     }
     __syncthreads();
   }
-#pragma unroll
+  #pragma unroll
   for (int wm = 0; wm < WMITER; ++wm)
-#pragma unroll
+    #pragma unroll
     for (int wn = 0; wn < WNITER; ++wn)
-#pragma unroll
+      #pragma unroll
       for (int i = 0; i < 4; ++i) {
         const int r = blockIdx.y * BM + warp_m * WM + wm * (LANES_M * 4) + lane_m * 4 + i;
         const int c = blockIdx.x * BN + warp_n * WN + wn * (LANES_N * 4) + lane_n * 4;
@@ -93,8 +93,8 @@ k07_warptile(const float* __restrict__ A, const float* __restrict__ B, float* __
       }
 }
 
-inline void launch_k07(const float* A, const float* B, float* C, int M, int N, int K,
-                       float alpha, float beta, cudaStream_t s) {
+inline void launch_k07(const float* A, const float* B, float* C, int M, int N, int K, float alpha, float beta,
+                       cudaStream_t s) {
   constexpr int BM = 128, BN = 128, BK = 8, WM = 32, WN = 64;
   dim3 grid(cdiv(N, BN), cdiv(M, BM));
   k07_warptile<BM, BN, BK, WM, WN><<<grid, (BM / WM) * (BN / WN) * 32, 0, s>>>(A, B, C, M, N, K, alpha, beta);

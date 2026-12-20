@@ -15,8 +15,8 @@
 #include "common.cuh"
 
 template <int BS>
-__global__ void k01_naive(const float* __restrict__ A, const float* __restrict__ B,
-                          float* __restrict__ C, int M, int N, int K, float alpha, float beta) {
+__global__ void k01_naive(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ C, int M, int N,
+                          int K, float alpha, float beta) {
   const int row = blockIdx.x * BS + threadIdx.x;
   const int col = blockIdx.y * BS + threadIdx.y;
   if (row < M && col < N) {
@@ -26,9 +26,9 @@ __global__ void k01_naive(const float* __restrict__ A, const float* __restrict__
   }
 }
 
-inline void launch_k01(const float* A, const float* B, float* C, int M, int N, int K,
-                       float alpha, float beta, cudaStream_t s) {
-  constexpr int BS = 32;                           // 32x32 = 1024 threads per block
+inline void launch_k01(const float* A, const float* B, float* C, int M, int N, int K, float alpha, float beta,
+                       cudaStream_t s) {
+  constexpr int BS = 32; // 32x32 = 1024 threads per block
   dim3 block(BS, BS), grid(cdiv(M, BS), cdiv(N, BS));
   k01_naive<BS><<<grid, block, 0, s>>>(A, B, C, M, N, K, alpha, beta);
 }

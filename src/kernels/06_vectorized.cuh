@@ -26,15 +26,15 @@
 
 template <int BM, int BN, int BK, int TM, int TN>
 __global__ void __launch_bounds__((BM / TM) * (BN / TN))
-k06_vectorized(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ C,
-               int M, int N, int K, float alpha, float beta) {
+    k06_vectorized(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ C, int M, int N, int K,
+                   float alpha, float beta) {
   static_assert(TM == 8 && TN == 8, "mapping below assumes two 4-wide bands per dimension");
   constexpr int NT = (BM / TM) * (BN / TN);
-  constexpr int LDA = BM + 4;                       // padded row stride of transposed A tile
+  constexpr int LDA = BM + 4; // padded row stride of transposed A tile
   constexpr int A_F4 = BM * BK / 4, B_F4 = BK * BN / 4;
   static_assert(A_F4 == NT && B_F4 == NT, "one float4 per thread per tile");
-  __shared__ __align__(16) float As[BK * LDA];      // As[k*LDA + m]
-  __shared__ __align__(16) float Bs[BK * BN];       // Bs[k*BN + n]
+  __shared__ __align__(16) float As[BK * LDA]; // As[k*LDA + m]
+  __shared__ __align__(16) float Bs[BK * BN];  // Bs[k*BN + n]
 
   const int tid = threadIdx.x;
   const int tx = tid % (BN / TN), ty = tid / (BN / TN);
@@ -47,31 +47,31 @@ k06_vectorized(const float* __restrict__ A, const float* __restrict__ B, float* 
   float ra[TM], rb[TN];
   for (int t = 0; t < K; t += BK) {
     float4 va = *reinterpret_cast<const float4*>(&Ablk[(size_t)a_row * K + t + 4 * a_c4]);
-    As[(4 * a_c4 + 0) * LDA + a_row] = va.x;        // transpose while storing
+    As[(4 * a_c4 + 0) * LDA + a_row] = va.x; // transpose while storing
     As[(4 * a_c4 + 1) * LDA + a_row] = va.y;
     As[(4 * a_c4 + 2) * LDA + a_row] = va.z;
     As[(4 * a_c4 + 3) * LDA + a_row] = va.w;
     *reinterpret_cast<float4*>(&Bs[b_row * BN + 4 * b_c4]) =
         *reinterpret_cast<const float4*>(&Bblk[(size_t)(t + b_row) * N + 4 * b_c4]);
     __syncthreads();
-#pragma unroll
+    #pragma unroll
     for (int k = 0; k < BK; ++k) {
       *reinterpret_cast<float4*>(&ra[0]) = *reinterpret_cast<const float4*>(&As[k * LDA + ty * 4]);
       *reinterpret_cast<float4*>(&ra[4]) = *reinterpret_cast<const float4*>(&As[k * LDA + BM / 2 + ty * 4]);
       *reinterpret_cast<float4*>(&rb[0]) = *reinterpret_cast<const float4*>(&Bs[k * BN + tx * 4]);
       *reinterpret_cast<float4*>(&rb[4]) = *reinterpret_cast<const float4*>(&Bs[k * BN + BN / 2 + tx * 4]);
-#pragma unroll
+      #pragma unroll
       for (int i = 0; i < TM; ++i)
-#pragma unroll
+        #pragma unroll
         for (int j = 0; j < TN; ++j) acc[i][j] += ra[i] * rb[j];
     }
     __syncthreads();
   }
   // Epilogue: each (i-band, j-band) is a 4-wide contiguous run -> float4 load/store of C.
-#pragma unroll
+  #pragma unroll
   for (int i = 0; i < TM; ++i) {
     const int r = (i < 4) ? ty * 4 + i : BM / 2 + ty * 4 + (i - 4);
-#pragma unroll
+    #pragma unroll
     for (int jb = 0; jb < 2; ++jb) {
       const int c = jb * (BN / 2) + tx * 4;
       float4* cp = reinterpret_cast<float4*>(&C[((size_t)blockIdx.y * BM + r) * N + (size_t)blockIdx.x * BN + c]);
@@ -85,8 +85,8 @@ k06_vectorized(const float* __restrict__ A, const float* __restrict__ B, float* 
   }
 }
 
-inline void launch_k06(const float* A, const float* B, float* C, int M, int N, int K,
-                       float alpha, float beta, cudaStream_t s) {
+inline void launch_k06(const float* A, const float* B, float* C, int M, int N, int K, float alpha, float beta,
+                       cudaStream_t s) {
   constexpr int BM = 128, BN = 128, BK = 8, TM = 8, TN = 8;
   dim3 grid(cdiv(N, BN), cdiv(M, BM));
   k06_vectorized<BM, BN, BK, TM, TN><<<grid, (BM / TM) * (BN / TN), 0, s>>>(A, B, C, M, N, K, alpha, beta);

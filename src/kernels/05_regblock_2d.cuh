@@ -19,8 +19,8 @@
 
 template <int BM, int BN, int BK, int TM, int TN>
 __global__ void __launch_bounds__((BM / TM) * (BN / TN))
-k05_regblock2d(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ C,
-               int M, int N, int K, float alpha, float beta) {
+    k05_regblock2d(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ C, int M, int N, int K,
+                   float alpha, float beta) {
   constexpr int NT = (BM / TM) * (BN / TN);
   constexpr int A_LOADS = BM * BK / NT, B_LOADS = BK * BN / NT;
   static_assert(BM * BK % NT == 0 && BK * BN % NT == 0, "tile loads must divide evenly");
@@ -35,42 +35,42 @@ k05_regblock2d(const float* __restrict__ A, const float* __restrict__ B, float* 
   float acc[TM][TN] = {};
   float ra[TM], rb[TN];
   for (int t = 0; t < K; t += BK) {
-#pragma unroll
+    #pragma unroll
     for (int i = 0; i < A_LOADS; ++i) {
       int idx = tid + i * NT;
       As[idx / BK][idx % BK] = Ablk[(size_t)(idx / BK) * K + t + idx % BK];
     }
-#pragma unroll
+    #pragma unroll
     for (int i = 0; i < B_LOADS; ++i) {
       int idx = tid + i * NT;
       Bs[idx / BN][idx % BN] = Bblk[(size_t)(t + idx / BN) * N + idx % BN];
     }
     __syncthreads();
-#pragma unroll
+    #pragma unroll
     for (int k = 0; k < BK; ++k) {
-#pragma unroll
+      #pragma unroll
       for (int i = 0; i < TM; ++i) ra[i] = As[ty * TM + i][k];
-#pragma unroll
+      #pragma unroll
       for (int j = 0; j < TN; ++j) rb[j] = Bs[k][tx * TN + j];
-#pragma unroll
+      #pragma unroll
       for (int i = 0; i < TM; ++i)
-#pragma unroll
+        #pragma unroll
         for (int j = 0; j < TN; ++j) acc[i][j] += ra[i] * rb[j];
     }
     __syncthreads();
   }
   float* Cblk = C + (size_t)blockIdx.y * BM * N + (size_t)blockIdx.x * BN;
-#pragma unroll
+  #pragma unroll
   for (int i = 0; i < TM; ++i)
-#pragma unroll
+    #pragma unroll
     for (int j = 0; j < TN; ++j) {
       float* c = &Cblk[(size_t)(ty * TM + i) * N + tx * TN + j];
       *c = alpha * acc[i][j] + beta * *c;
     }
 }
 
-inline void launch_k05(const float* A, const float* B, float* C, int M, int N, int K,
-                       float alpha, float beta, cudaStream_t s) {
+inline void launch_k05(const float* A, const float* B, float* C, int M, int N, int K, float alpha, float beta,
+                       cudaStream_t s) {
   constexpr int BM = 128, BN = 128, BK = 8, TM = 8, TN = 8;
   dim3 grid(cdiv(N, BN), cdiv(M, BM));
   k05_regblock2d<BM, BN, BK, TM, TN><<<grid, (BM / TM) * (BN / TN), 0, s>>>(A, B, C, M, N, K, alpha, beta);

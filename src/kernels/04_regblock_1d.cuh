@@ -16,9 +16,9 @@
 #include "common.cuh"
 
 template <int BM, int BN, int BK, int TM>
-__global__ void __launch_bounds__(BM * BN / TM)
-k04_regblock1d(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ C,
-               int M, int N, int K, float alpha, float beta) {
+__global__ void __launch_bounds__(BM* BN / TM)
+    k04_regblock1d(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ C, int M, int N, int K,
+                   float alpha, float beta) {
   constexpr int NT = BM * BN / TM;
   static_assert(NT == BM * BK && NT == BK * BN, "one load per thread per tile in this version");
   __shared__ float As[BM][BK];
@@ -26,8 +26,8 @@ k04_regblock1d(const float* __restrict__ A, const float* __restrict__ B, float* 
 
   const int tid = threadIdx.x;
   const int tx = tid % BN, ty = tid / BN;
-  const float* Ablk = A + (size_t)blockIdx.y * BM * K;          // first row of this block's A panel
-  const float* Bblk = B + (size_t)blockIdx.x * BN;              // first col of this block's B panel
+  const float* Ablk = A + (size_t)blockIdx.y * BM * K; // first row of this block's A panel
+  const float* Bblk = B + (size_t)blockIdx.x * BN;     // first col of this block's B panel
   const int a_r = tid / BK, a_c = tid % BK;
   const int b_r = tid / BN, b_c = tid % BN;
 
@@ -36,24 +36,24 @@ k04_regblock1d(const float* __restrict__ A, const float* __restrict__ B, float* 
     As[a_r][a_c] = Ablk[(size_t)a_r * K + t + a_c];
     Bs[b_r][b_c] = Bblk[(size_t)(t + b_r) * N + b_c];
     __syncthreads();
-#pragma unroll
+    #pragma unroll
     for (int k = 0; k < BK; ++k) {
       const float b = Bs[k][tx];
-#pragma unroll
+      #pragma unroll
       for (int i = 0; i < TM; ++i) acc[i] += As[ty * TM + i][k] * b;
     }
     __syncthreads();
   }
   float* Cblk = C + (size_t)blockIdx.y * BM * N + (size_t)blockIdx.x * BN;
-#pragma unroll
+  #pragma unroll
   for (int i = 0; i < TM; ++i) {
     float* c = &Cblk[(size_t)(ty * TM + i) * N + tx];
     *c = alpha * acc[i] + beta * *c;
   }
 }
 
-inline void launch_k04(const float* A, const float* B, float* C, int M, int N, int K,
-                       float alpha, float beta, cudaStream_t s) {
+inline void launch_k04(const float* A, const float* B, float* C, int M, int N, int K, float alpha, float beta,
+                       cudaStream_t s) {
   constexpr int BM = 64, BN = 64, BK = 8, TM = 8;
   dim3 grid(cdiv(N, BN), cdiv(M, BM));
   k04_regblock1d<BM, BN, BK, TM><<<grid, BM * BN / TM, 0, s>>>(A, B, C, M, N, K, alpha, beta);

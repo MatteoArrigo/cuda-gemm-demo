@@ -46,16 +46,18 @@ __device__ __forceinline__ uint32_t hsub_hmul2(uint32_t h, uint32_t sub, uint32_
                       *reinterpret_cast<__half2*>(&mul));
   return *reinterpret_cast<uint32_t*>(&r);
 }
-__device__ __forceinline__ uint32_t fp8x2_to_half2(uint16_t v) {      // sm_89+: exact E4M3 -> FP16 conversion of 2 values
-  uint32_t r; asm("cvt.rn.f16x2.e4m3x2 %0, %1;" : "=r"(r) : "h"(v)); return r;
+__device__ __forceinline__ uint32_t fp8x2_to_half2(uint16_t v) { // sm_89+: exact E4M3 -> FP16 conversion of 2 values
+  uint32_t r;
+  asm("cvt.rn.f16x2.e4m3x2 %0, %1;" : "=r"(r) : "h"(v));
+  return r;
 }
 
 template <int FMT, int MT>
-__global__ void __launch_bounds__(128) wq_gemm_kernel(const uint4* __restrict__ w, const void* __restrict__ scales,
-                                                      const __half* __restrict__ x, __half* __restrict__ y,
-                                                      int M, int N, int K) {
-  constexpr int KPU = FMT == kW4G128 ? 64 : 32;                  // k covered by one 128-bit load per lane
-  constexpr int U = 4;                                           // independent 128-bit loads in flight per lane
+__global__ void __launch_bounds__(128)
+    wq_gemm_kernel(const uint4* __restrict__ w, const void* __restrict__ scales, const __half* __restrict__ x,
+                   __half* __restrict__ y, int M, int N, int K) {
+  constexpr int KPU = FMT == kW4G128 ? 64 : 32; // k covered by one 128-bit load per lane
+  constexpr int U = 4;                          // independent 128-bit loads in flight per lane
   __shared__ float red[4][16][8 * MT];
   const int rt = blockIdx.x, warp = threadIdx.x >> 5, lane = threadIdx.x & 31, g = lane >> 2, t4 = lane & 3;
   const int kq = K / 4, nU = kq / KPU, k_begin = warp * kq;
@@ -64,7 +66,7 @@ __global__ void __launch_bounds__(128) wq_gemm_kernel(const uint4* __restrict__ 
   float acc[MT][4] = {};
   // B fragment of tokens m = mt*8 + g: b0 = X[m][k+2t, k+2t+1], b1 = X[m][k+2t+8, +9]; rows m >= M are zero.
   auto mma_tile = [&](const uint32_t (&a)[4], int k) {
-#pragma unroll
+    #pragma unroll
     for (int mt = 0; mt < MT; ++mt) {
       const int m = mt * 8 + g;
       uint32_t b[2] = {0u, 0u};
@@ -79,24 +81,25 @@ __global__ void __launch_bounds__(128) wq_gemm_kernel(const uint4* __restrict__ 
 
   for (int u0 = 0; u0 < nU; u0 += U) {
     uint4 wv[U];
-#pragma unroll
-    for (int i = 0; i < U; ++i) if (u0 + i < nU) wv[i] = __ldg(wp + (size_t)(u0 + i) * 32);
-#pragma unroll
+    #pragma unroll
+    for (int i = 0; i < U; ++i)
+      if (u0 + i < nU) wv[i] = __ldg(wp + (size_t)(u0 + i) * 32);
+    #pragma unroll
     for (int i = 0; i < U; ++i) {
       if (u0 + i >= nU) break;
       const int k0 = k_begin + (u0 + i) * KPU;
       const uint32_t words[4] = {wv[i].x, wv[i].y, wv[i].z, wv[i].w};
       if constexpr (FMT == kW4G128) {
         const __half* sc = reinterpret_cast<const __half*>(scales) + (size_t)(k0 / 128) * N + rt * 16;
-        const __half s_lo = sc[g], s_hi = sc[g + 8];             // rows g and g+8 of this group
+        const __half s_lo = sc[g], s_hi = sc[g + 8]; // rows g and g+8 of this group
         const __half2 s0 = __halves2half2(s_lo, s_lo), s1 = __halves2half2(s_hi, s_hi);
         const uint32_t sl = *reinterpret_cast<const uint32_t*>(&s0), sh = *reinterpret_cast<const uint32_t*>(&s1);
-        const uint32_t magic_sub = 0x64086408u;                  // half2 {1032, 1032}
-#pragma unroll
+        const uint32_t magic_sub = 0x64086408u; // half2 {1032, 1032}
+        #pragma unroll
         for (int kt = 0; kt < 4; ++kt) {
           const uint32_t v = words[kt];
           uint32_t a[4];
-#pragma unroll
+          #pragma unroll
           for (int j = 0; j < 4; ++j) {
             const uint32_t h = ((v >> (4 * j)) & 0x000F000Fu) | 0x64006400u;
             a[j] = hsub_hmul2(h, magic_sub, (j & 1) ? sh : sl);
@@ -104,7 +107,7 @@ __global__ void __launch_bounds__(128) wq_gemm_kernel(const uint4* __restrict__ 
           mma_tile(a, k0 + kt * 16);
         }
       } else {
-#pragma unroll
+        #pragma unroll
         for (int kt = 0; kt < 2; ++kt) {
           const uint32_t lo = words[2 * kt], hi = words[2 * kt + 1];
           const uint32_t a[4] = {fp8x2_to_half2((uint16_t)(lo & 0xffff)), fp8x2_to_half2((uint16_t)(lo >> 16)),
@@ -115,10 +118,12 @@ __global__ void __launch_bounds__(128) wq_gemm_kernel(const uint4* __restrict__ 
     }
   }
   // ---- split-K reduction over the 4 warps; c0,c1: row g, tokens mt*8+2t+{0,1}; c2,c3: row g+8 ----
-#pragma unroll
+  #pragma unroll
   for (int mt = 0; mt < MT; ++mt) {
-    red[warp][g][mt * 8 + 2 * t4] = acc[mt][0];     red[warp][g][mt * 8 + 2 * t4 + 1] = acc[mt][1];
-    red[warp][g + 8][mt * 8 + 2 * t4] = acc[mt][2]; red[warp][g + 8][mt * 8 + 2 * t4 + 1] = acc[mt][3];
+    red[warp][g][mt * 8 + 2 * t4] = acc[mt][0];
+    red[warp][g][mt * 8 + 2 * t4 + 1] = acc[mt][1];
+    red[warp][g + 8][mt * 8 + 2 * t4] = acc[mt][2];
+    red[warp][g + 8][mt * 8 + 2 * t4 + 1] = acc[mt][3];
   }
   __syncthreads();
   for (int idx = threadIdx.x; idx < 16 * 8 * MT; idx += 128) {
@@ -140,10 +145,10 @@ inline void launch_wq_gemm(int fmt, const void* w, const void* scales, const __h
   const uint4* wp = reinterpret_cast<const uint4*>(w);
   if (fmt == kW4G128) {
     if (M <= 8) wq_gemm_kernel<kW4G128, 1><<<grid, block, 0, s>>>(wp, scales, x, y, M, N, K);
-    else        wq_gemm_kernel<kW4G128, 2><<<grid, block, 0, s>>>(wp, scales, x, y, M, N, K);
+    else wq_gemm_kernel<kW4G128, 2><<<grid, block, 0, s>>>(wp, scales, x, y, M, N, K);
   } else {
     if (M <= 8) wq_gemm_kernel<kFp8PerChannel, 1><<<grid, block, 0, s>>>(wp, scales, x, y, M, N, K);
-    else        wq_gemm_kernel<kFp8PerChannel, 2><<<grid, block, 0, s>>>(wp, scales, x, y, M, N, K);
+    else wq_gemm_kernel<kFp8PerChannel, 2><<<grid, block, 0, s>>>(wp, scales, x, y, M, N, K);
   }
   CUDA_CHECK(cudaGetLastError());
 }
@@ -153,14 +158,16 @@ inline void launch_wq_gemm(int fmt, const void* w, const void* scales, const __h
 // Each packer also returns the dequantised weights deq[N][K] exactly as the kernel reconstructs them, for the FP64 check.
 // ---------------------------------------------------------------------------------------------------------------------
 // INT4: s = fp16(max|w_group| / 7), q = clamp(rint(w / s), -8, 7), deq = fp16(q * s).
-inline void pack_w4(const std::vector<float>& W, int N, int K, std::vector<uint32_t>& packed, std::vector<__half>& scales,
-                    std::vector<float>& deq) {
+inline void pack_w4(const std::vector<float>& W, int N, int K, std::vector<uint32_t>& packed,
+                    std::vector<__half>& scales, std::vector<float>& deq) {
   const int NG = K / 128;
-  scales.assign((size_t)NG * N, __float2half(1.f)); deq.assign((size_t)N * K, 0.f);
+  scales.assign((size_t)NG * N, __float2half(1.f));
+  deq.assign((size_t)N * K, 0.f);
   std::vector<uint8_t> u((size_t)N * K);
   for (int n = 0; n < N; ++n)
     for (int gi = 0; gi < NG; ++gi) {
-      float mx = 0; for (int k = 0; k < 128; ++k) mx = std::max(mx, std::fabs(W[(size_t)n * K + gi * 128 + k]));
+      float mx = 0;
+      for (int k = 0; k < 128; ++k) mx = std::max(mx, std::fabs(W[(size_t)n * K + gi * 128 + k]));
       const __half sh = __float2half(mx > 0 ? mx / 7.f : 1.f);
       const float s = __half2float(sh);
       scales[(size_t)gi * N + n] = sh;
@@ -181,8 +188,8 @@ inline void pack_w4(const std::vector<float>& W, int N, int K, std::vector<uint3
           uint32_t v = 0;
           for (int j = 0; j < 4; ++j) {
             const size_t e = (size_t)(rt * 16 + rows[j]) * K + kbase + cols[j];
-            v |= (uint32_t)u[e] << (4 * j);             // a_j.lo -> nibble j
-            v |= (uint32_t)u[e + 1] << (4 * (j + 4));   // a_j.hi -> nibble j+4
+            v |= (uint32_t)u[e] << (4 * j);           // a_j.lo -> nibble j
+            v |= (uint32_t)u[e + 1] << (4 * (j + 4)); // a_j.hi -> nibble j+4
           }
           packed[(((size_t)rt * (K / 64) + kb) * 32 + l) * 4 + i] = v;
         }
@@ -191,12 +198,14 @@ inline void pack_w4(const std::vector<float>& W, int N, int K, std::vector<uint3
 // FP8 E4M3: s = max|w_row| / 448 (E4M3 max finite), q = e4m3(w / s) (round to nearest, saturating).
 // Returns q_val[N][K] = the E4M3 values as floats (exact); the dequantised weight is q_val * scales[n], applied in FP64
 // by the reference (the kernel applies scales[n] in FP32 after the K sum).
-inline void pack_fp8(const std::vector<float>& W, int N, int K, std::vector<uint8_t>& packed, std::vector<float>& scales,
-                     std::vector<float>& q_val) {
-  scales.assign(N, 1.f); q_val.assign((size_t)N * K, 0.f);
+inline void pack_fp8(const std::vector<float>& W, int N, int K, std::vector<uint8_t>& packed,
+                     std::vector<float>& scales, std::vector<float>& q_val) {
+  scales.assign(N, 1.f);
+  q_val.assign((size_t)N * K, 0.f);
   std::vector<uint8_t> q((size_t)N * K);
   for (int n = 0; n < N; ++n) {
-    float mx = 0; for (int k = 0; k < K; ++k) mx = std::max(mx, std::fabs(W[(size_t)n * K + k]));
+    float mx = 0;
+    for (int k = 0; k < K; ++k) mx = std::max(mx, std::fabs(W[(size_t)n * K + k]));
     const float s = mx > 0 ? mx / 448.f : 1.f;
     scales[n] = s;
     for (int k = 0; k < K; ++k) {

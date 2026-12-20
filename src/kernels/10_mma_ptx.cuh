@@ -31,7 +31,9 @@
 #include "ptx.cuh"
 
 // tanh-approximation GELU (GPT-2 / PyTorch approximate="tanh").
-__device__ __forceinline__ float gelu_tanh(float x) { return 0.5f * x * (1.f + tanhf(0.7978845608f * (x + 0.044715f * x * x * x))); }
+__device__ __forceinline__ float gelu_tanh(float x) {
+  return 0.5f * x * (1.f + tanhf(0.7978845608f * (x + 0.044715f * x * x * x)));
+}
 
 // Template extras (all default to the original behaviour):
 //   EDGE  : handle M not a multiple of BM, N of BN, K of BK. Out-of-range 16 B chunks are zero-filled
@@ -47,20 +49,21 @@ __device__ __forceinline__ float gelu_tanh(float x) { return 0.5f * x * (1.f + t
 //           4 = Ch = alpha*AB + bias[col] + Res[row][col]   (residual connection, Res is FP16 [M][N]).
 template <int BM, int BN, int BK, int WM, int WN, int STAGES, bool EDGE = false, int GROUP = 0, int EPI = 0>
 __global__ void __launch_bounds__((BM / WM) * (BN / WN) * 32)
-k10_mma(const __half* __restrict__ A, const __half* __restrict__ B, float* __restrict__ C, const float* __restrict__ bias,
-        int M, int N, int K, float alpha, float beta,
-        __half* __restrict__ Ch = nullptr, const __half* __restrict__ biash = nullptr, const __half* __restrict__ Res = nullptr) {
+    k10_mma(const __half* __restrict__ A, const __half* __restrict__ B, float* __restrict__ C,
+            const float* __restrict__ bias, int M, int N, int K, float alpha, float beta,
+            __half* __restrict__ Ch = nullptr, const __half* __restrict__ biash = nullptr,
+            const __half* __restrict__ Res = nullptr) {
   constexpr int WARPS_N = BN / WN, NT = (BM / WM) * WARPS_N * 32;
   constexpr int MI = WM / 16, NI = WN / 8;
-  constexpr int CA = BK / 8, CB = BN / 8;                       // 16-byte chunks per smem row
+  constexpr int CA = BK / 8, CB = BN / 8; // 16-byte chunks per smem row
   constexpr int RPL = (8 / CA) > 1 ? (8 / CA) : 1;
-  constexpr int A_STAGE = BM * BK, B_STAGE = BK * BN;           // halves per stage
+  constexpr int A_STAGE = BM * BK, B_STAGE = BK * BN; // halves per stage
   constexpr int A_CP = BM * BK / 8 / NT, B_CP = BK * BN / 8 / NT;
   static_assert(BM * BK / 8 % NT == 0 && BK * BN / 8 % NT == 0, "tile copies must divide evenly");
   static_assert(NI % 2 == 0 && BK % 16 == 0 && CB >= 8, "ldmatrix.x4.trans covers two n8 tiles");
   extern __shared__ __align__(128) __half smem_h[];
-  __half* As = smem_h;                        // [STAGES][BM][BK] (swizzled)
-  __half* Bs = smem_h + STAGES * A_STAGE;       // [STAGES][BK][BN] (swizzled)
+  __half* As = smem_h;                    // [STAGES][BM][BK] (swizzled)
+  __half* Bs = smem_h + STAGES * A_STAGE; // [STAGES][BK][BN] (swizzled)
 
   const int tid = threadIdx.x, w = tid / 32, l = tid % 32;
   const int warp_m = w / WARPS_N, warp_n = w % WARPS_N;
@@ -70,32 +73,34 @@ k10_mma(const __half* __restrict__ A, const __half* __restrict__ B, float* __res
     const int gm = cdiv(M, BM), gn = cdiv(N, BN);
     const int width = GROUP * gn, grp = blockIdx.x / width, first = grp * GROUP;
     const int gsz = min(gm - first, GROUP), r = blockIdx.x % width;
-    bm_idx = first + r % gsz;                  // walk down GROUP tile-rows ...
-    bn_idx = r / gsz;                          // ... then step to the next tile-column
+    bm_idx = first + r % gsz; // walk down GROUP tile-rows ...
+    bn_idx = r / gsz;         // ... then step to the next tile-column
   }
   const __half* Ablk = A + (size_t)bm_idx * BM * K;
   const __half* Bblk = B + (size_t)bn_idx * BN;
 
-  auto swzA = [](int r, int c) { return (c ^ ((r / RPL) % CA)) * 8; };   // -> half offset in row
+  auto swzA = [](int r, int c) { return (c ^ ((r / RPL) % CA)) * 8; }; // -> half offset in row
   auto swzB = [](int r, int c) { return (c ^ (r & 7)) * 8; };
 
   auto load_tile = [&](int slot, int kt) {
-#pragma unroll
+    #pragma unroll
     for (int i = 0; i < A_CP; ++i) {
       int idx = tid + i * NT, r = idx / CA, c = idx % CA;
       if constexpr (EDGE) {
         const bool ok = (bm_idx * BM + r < M) && (kt * BK + c * 8 < K);
-        cp_async16_zfill(&As[slot * A_STAGE + r * BK + swzA(r, c)], ok ? &Ablk[(size_t)r * K + kt * BK + c * 8] : A, ok);
+        cp_async16_zfill(&As[slot * A_STAGE + r * BK + swzA(r, c)], ok ? &Ablk[(size_t)r * K + kt * BK + c * 8] : A,
+                         ok);
       } else {
         cp_async16(&As[slot * A_STAGE + r * BK + swzA(r, c)], &Ablk[(size_t)r * K + kt * BK + c * 8]);
       }
     }
-#pragma unroll
+    #pragma unroll
     for (int i = 0; i < B_CP; ++i) {
       int idx = tid + i * NT, r = idx / CB, c = idx % CB;
       if constexpr (EDGE) {
         const bool ok = (kt * BK + r < K) && (bn_idx * BN + c * 8 < N);
-        cp_async16_zfill(&Bs[slot * B_STAGE + r * BN + swzB(r, c)], ok ? &Bblk[(size_t)(kt * BK + r) * N + c * 8] : B, ok);
+        cp_async16_zfill(&Bs[slot * B_STAGE + r * BN + swzB(r, c)], ok ? &Bblk[(size_t)(kt * BK + r) * N + c * 8] : B,
+                         ok);
       } else {
         cp_async16(&Bs[slot * B_STAGE + r * BN + swzB(r, c)], &Bblk[(size_t)(kt * BK + r) * N + c * 8]);
       }
@@ -103,14 +108,14 @@ k10_mma(const __half* __restrict__ A, const __half* __restrict__ B, float* __res
   };
 
   const int numK = cdiv(K, BK);
-#pragma unroll
+  #pragma unroll
   for (int s = 0; s < STAGES - 1; ++s) {
     if (s < numK) load_tile(s, s);
     cp_async_commit();
   }
 
   float acc[MI][NI][4] = {};
-  const int q = l >> 3;                       // which of the 4 ldmatrix matrices this lane addresses
+  const int q = l >> 3; // which of the 4 ldmatrix matrices this lane addresses
   for (int kt = 0; kt < numK; ++kt) {
     cp_async_wait<STAGES - 2>();
     __syncthreads();
@@ -119,46 +124,49 @@ k10_mma(const __half* __restrict__ A, const __half* __restrict__ B, float* __res
 
     const __half* a = As + (kt % STAGES) * A_STAGE;
     const __half* b = Bs + (kt % STAGES) * B_STAGE;
-#pragma unroll
+    #pragma unroll
     for (int kk = 0; kk < BK; kk += 16) {
       uint32_t fa[MI][4], fb[NI][2];
-#pragma unroll
+      #pragma unroll
       for (int mi = 0; mi < MI; ++mi) {
         int r = warp_m * WM + mi * 16 + (l & 7) + 8 * (q & 1);
         int c = kk / 8 + (q >> 1);
         ldmatrix_x4(fa[mi][0], fa[mi][1], fa[mi][2], fa[mi][3], &a[r * BK + swzA(r, c)]);
       }
-#pragma unroll
+      #pragma unroll
       for (int nj = 0; nj < NI / 2; ++nj) {
         int r = kk + (l & 7) + 8 * (q & 1);
         int c = (warp_n * WN) / 8 + 2 * nj + (q >> 1);
-        ldmatrix_x4_trans(fb[2 * nj][0], fb[2 * nj][1], fb[2 * nj + 1][0], fb[2 * nj + 1][1],
-                          &b[r * BN + swzB(r, c)]);
+        ldmatrix_x4_trans(fb[2 * nj][0], fb[2 * nj][1], fb[2 * nj + 1][0], fb[2 * nj + 1][1], &b[r * BN + swzB(r, c)]);
       }
-#pragma unroll
+      #pragma unroll
       for (int mi = 0; mi < MI; ++mi)
-#pragma unroll
+        #pragma unroll
         for (int ni = 0; ni < NI; ++ni) mma_m16n8k16_f16(acc[mi][ni], fa[mi], fb[ni]);
     }
   }
 
   // Epilogue: each lane owns 2 adjacent columns of two rows per (mi, ni) -> float2 accesses.
-#pragma unroll
+  #pragma unroll
   for (int mi = 0; mi < MI; ++mi)
-#pragma unroll
+    #pragma unroll
     for (int ni = 0; ni < NI; ++ni)
-#pragma unroll
+      #pragma unroll
       for (int h = 0; h < 2; ++h) {
         const int r = bm_idx * BM + warp_m * WM + mi * 16 + (l >> 2) + 8 * h;
         const int c = bn_idx * BN + warp_n * WN + ni * 8 + (l & 3) * 2;
         if (EDGE && (r >= M || c >= N)) continue;
-        if constexpr (EPI >= 2) {                       // FP16-output epilogues (fused bias / GELU / residual)
+        if constexpr (EPI >= 2) { // FP16-output epilogues (fused bias / GELU / residual)
           float x = alpha * acc[mi][ni][2 * h + 0] + __half2float(biash[c]);
           float y = alpha * acc[mi][ni][2 * h + 1] + __half2float(biash[c + 1]);
-          if constexpr (EPI == 3) { x = gelu_tanh(x); y = gelu_tanh(y); }
+          if constexpr (EPI == 3) {
+            x = gelu_tanh(x);
+            y = gelu_tanh(y);
+          }
           if constexpr (EPI == 4) {
             float2 rr = __half22float2(*reinterpret_cast<const __half2*>(&Res[(size_t)r * N + c]));
-            x += rr.x; y += rr.y;
+            x += rr.x;
+            y += rr.y;
           }
           *reinterpret_cast<__half2*>(&Ch[(size_t)r * N + c]) = __floats2half2_rn(x, y);
           continue;
@@ -167,7 +175,7 @@ k10_mma(const __half* __restrict__ A, const __half* __restrict__ B, float* __res
         float2 o = (beta != 0.f) ? *cp : make_float2(0.f, 0.f);
         o.x = alpha * acc[mi][ni][2 * h + 0] + beta * o.x;
         o.y = alpha * acc[mi][ni][2 * h + 1] + beta * o.y;
-        if constexpr (EPI == 1) {                       // fused bias + ReLU: no extra pass over C
+        if constexpr (EPI == 1) { // fused bias + ReLU: no extra pass over C
           o.x = fmaxf(o.x + bias[c], 0.f);
           o.y = fmaxf(o.y + bias[c + 1], 0.f);
         }
@@ -177,45 +185,55 @@ k10_mma(const __half* __restrict__ A, const __half* __restrict__ B, float* __res
 
 // Separate bias+ReLU pass, used only as the UNFUSED comparison: reads and writes all of C again.
 __global__ void bias_relu_kernel(float* C, const float* __restrict__ bias, int M, int N) {
-  size_t i = (blockIdx.x * (size_t)blockDim.x + threadIdx.x) * 4;       // N % 4 == 0
+  size_t i = (blockIdx.x * (size_t)blockDim.x + threadIdx.x) * 4; // N % 4 == 0
   if (i >= (size_t)M * N) return;
   float4 v = *reinterpret_cast<float4*>(&C[i]);
   const int c = (int)(i % N);
-  v.x = fmaxf(v.x + bias[c], 0.f); v.y = fmaxf(v.y + bias[c + 1], 0.f);
-  v.z = fmaxf(v.z + bias[c + 2], 0.f); v.w = fmaxf(v.w + bias[c + 3], 0.f);
+  v.x = fmaxf(v.x + bias[c], 0.f);
+  v.y = fmaxf(v.y + bias[c + 1], 0.f);
+  v.z = fmaxf(v.z + bias[c + 2], 0.f);
+  v.w = fmaxf(v.w + bias[c + 3], 0.f);
   *reinterpret_cast<float4*>(&C[i]) = v;
 }
 
-template <int BM = 256, int BN = 128, int BK = 32, int WM = 64, int WN = 64, int STAGES = 3,   // defaults = tuned winner
+template <int BM = 256, int BN = 128, int BK = 32, int WM = 64, int WN = 64, int STAGES = 3, // defaults = tuned winner
           int GROUP = 0, int EPI = 0>
-inline void launch_k10(const __half* A, const __half* B, float* C, int M, int N, int K,
-                       float alpha, float beta, cudaStream_t s, const float* bias = nullptr,
-                       __half* Ch = nullptr, const __half* biash = nullptr, const __half* Res = nullptr) {
+inline void launch_k10(const __half* A, const __half* B, float* C, int M, int N, int K, float alpha, float beta,
+                       cudaStream_t s, const float* bias = nullptr, __half* Ch = nullptr, const __half* biash = nullptr,
+                       const __half* Res = nullptr) {
   constexpr size_t smem = (size_t)STAGES * (BM * BK + BK * BN) * sizeof(__half);
-  auto fast = k10_mma<BM, BN, BK, WM, WN, STAGES, false, GROUP, EPI>;   // tile-aligned shapes: no predication
+  auto fast = k10_mma<BM, BN, BK, WM, WN, STAGES, false, GROUP, EPI>; // tile-aligned shapes: no predication
   auto edge = k10_mma<BM, BN, BK, WM, WN, STAGES, true, GROUP, EPI>;
-  static const bool smem_ok = opt_in_smem(fast, smem) && opt_in_smem(edge, smem); (void)smem_ok;
+  static const bool smem_ok = opt_in_smem(fast, smem) && opt_in_smem(edge, smem);
+  (void)smem_ok;
   const bool aligned = (M % BM == 0) && (N % BN == 0) && (K % BK == 0);
   const int gm = cdiv(M, BM), gn = cdiv(N, BN);
   const dim3 grid = GROUP > 0 ? dim3(gm * gn) : dim3(gn, gm);
-  (aligned ? fast : edge)<<<grid, (BM / WM) * (BN / WN) * 32, smem, s>>>(A, B, C, bias, M, N, K, alpha, beta, Ch, biash, Res);
+  (aligned ? fast : edge)<<<grid, (BM / WM) * (BN / WN) * 32, smem, s>>>(A, B, C, bias, M, N, K, alpha, beta, Ch, biash,
+                                                                         Res);
 }
 
 // Unfused reference for the fusion experiment: GEMM, then a second kernel for bias + ReLU.
-inline void launch_k10_unfused_bias_relu(const __half* A, const __half* B, float* C, int M, int N, int K,
-                                         float alpha, float beta, cudaStream_t s, const float* bias) {
+inline void launch_k10_unfused_bias_relu(const __half* A, const __half* B, float* C, int M, int N, int K, float alpha,
+                                         float beta, cudaStream_t s, const float* bias) {
   launch_k10<>(A, B, C, M, N, K, alpha, beta, s);
   bias_relu_kernel<<<(unsigned)(((size_t)M * N / 4 + 255) / 256), 256, 0, s>>>(C, bias, M, N);
 }
 
 // FP16-in / FP16-out GEMM with a fused epilogue, for chaining GEMMs (Y = epi(X W + bias [, residual])).
 //   epi: 2 = bias, 3 = bias + GELU, 4 = bias + residual.  X [M,K], W [K,N] row-major, bias [N] FP16.
-inline void gemm_f16_out(const __half* X, const __half* W, __half* Y, int M, int N, int K, int epi,
-                         const __half* bias, const __half* residual, cudaStream_t s) {
+inline void gemm_f16_out(const __half* X, const __half* W, __half* Y, int M, int N, int K, int epi, const __half* bias,
+                         const __half* residual, cudaStream_t s) {
   switch (epi) {
-    case 2: launch_k10<256, 128, 32, 64, 64, 3, 0, 2>(X, W, nullptr, M, N, K, 1.f, 0.f, s, nullptr, Y, bias, nullptr); break;
-    case 3: launch_k10<256, 128, 32, 64, 64, 3, 0, 3>(X, W, nullptr, M, N, K, 1.f, 0.f, s, nullptr, Y, bias, nullptr); break;
-    case 4: launch_k10<256, 128, 32, 64, 64, 3, 0, 4>(X, W, nullptr, M, N, K, 1.f, 0.f, s, nullptr, Y, bias, residual); break;
+    case 2:
+      launch_k10<256, 128, 32, 64, 64, 3, 0, 2>(X, W, nullptr, M, N, K, 1.f, 0.f, s, nullptr, Y, bias, nullptr);
+      break;
+    case 3:
+      launch_k10<256, 128, 32, 64, 64, 3, 0, 3>(X, W, nullptr, M, N, K, 1.f, 0.f, s, nullptr, Y, bias, nullptr);
+      break;
+    case 4:
+      launch_k10<256, 128, 32, 64, 64, 3, 0, 4>(X, W, nullptr, M, N, K, 1.f, 0.f, s, nullptr, Y, bias, residual);
+      break;
     default: fprintf(stderr, "gemm_f16_out: unknown epilogue %d (2, 3 or 4)\n", epi); exit(2);
   }
 }

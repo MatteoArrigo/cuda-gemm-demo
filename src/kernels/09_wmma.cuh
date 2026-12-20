@@ -23,8 +23,8 @@ using namespace nvcuda;
 
 template <int BM, int BN, int BK, int WM, int WN>
 __global__ void __launch_bounds__((BM / WM) * (BN / WN) * 32)
-k09_wmma(const __half* __restrict__ A, const __half* __restrict__ B, float* __restrict__ C,
-         int M, int N, int K, float alpha, float beta) {
+    k09_wmma(const __half* __restrict__ A, const __half* __restrict__ B, float* __restrict__ C, int M, int N, int K,
+             float alpha, float beta) {
   constexpr int PAD = 8;
   constexpr int WARPS_N = BN / WN, NT = (BM / WM) * WARPS_N * 32;
   constexpr int FM = WM / 16, FN = WN / 16;
@@ -39,62 +39,62 @@ k09_wmma(const __half* __restrict__ A, const __half* __restrict__ B, float* __re
   const __half* Bblk = B + (size_t)blockIdx.x * BN;
 
   wmma::fragment<wmma::accumulator, 16, 16, 16, float> acc[FM][FN];
-#pragma unroll
+  #pragma unroll
   for (int i = 0; i < FM; ++i)
-#pragma unroll
+    #pragma unroll
     for (int j = 0; j < FN; ++j) wmma::fill_fragment(acc[i][j], 0.f);
 
   for (int t = 0; t < K; t += BK) {
-#pragma unroll
+    #pragma unroll
     for (int i = 0; i < A_V; ++i) {
       int idx = tid + i * NT, row = idx / (BK / 8), c8 = idx % (BK / 8);
       *reinterpret_cast<uint4*>(&As[row][c8 * 8]) =
           *reinterpret_cast<const uint4*>(&Ablk[(size_t)row * K + t + c8 * 8]);
     }
-#pragma unroll
+    #pragma unroll
     for (int i = 0; i < B_V; ++i) {
       int idx = tid + i * NT, row = idx / (BN / 8), c8 = idx % (BN / 8);
       *reinterpret_cast<uint4*>(&Bs[row][c8 * 8]) =
           *reinterpret_cast<const uint4*>(&Bblk[(size_t)(t + row) * N + c8 * 8]);
     }
     __syncthreads();
-#pragma unroll
+    #pragma unroll
     for (int kk = 0; kk < BK; kk += 16) {
       wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> fa[FM];
       wmma::fragment<wmma::matrix_b, 16, 16, 16, __half, wmma::row_major> fb[FN];
-#pragma unroll
+      #pragma unroll
       for (int i = 0; i < FM; ++i) wmma::load_matrix_sync(fa[i], &As[warp_m * WM + i * 16][kk], BK + PAD);
-#pragma unroll
+      #pragma unroll
       for (int j = 0; j < FN; ++j) wmma::load_matrix_sync(fb[j], &Bs[kk][warp_n * WN + j * 16], BN + PAD);
-#pragma unroll
+      #pragma unroll
       for (int i = 0; i < FM; ++i)
-#pragma unroll
+        #pragma unroll
         for (int j = 0; j < FN; ++j) wmma::mma_sync(acc[i][j], fa[i], fb[j], acc[i][j]);
     }
     __syncthreads();
   }
 
   // Epilogue: C = alpha*acc + beta*C, element-wise on the fragment (load C with the same layout).
-#pragma unroll
+  #pragma unroll
   for (int i = 0; i < FM; ++i)
-#pragma unroll
+    #pragma unroll
     for (int j = 0; j < FN; ++j) {
       float* cp = C + (size_t)(blockIdx.y * BM + warp_m * WM + i * 16) * N + blockIdx.x * BN + warp_n * WN + j * 16;
       if (beta != 0.f) {
         wmma::fragment<wmma::accumulator, 16, 16, 16, float> fc;
         wmma::load_matrix_sync(fc, cp, N, wmma::mem_row_major);
-#pragma unroll
+        #pragma unroll
         for (int e = 0; e < fc.num_elements; ++e) acc[i][j].x[e] = alpha * acc[i][j].x[e] + beta * fc.x[e];
       } else {
-#pragma unroll
+        #pragma unroll
         for (int e = 0; e < acc[i][j].num_elements; ++e) acc[i][j].x[e] *= alpha;
       }
       wmma::store_matrix_sync(cp, acc[i][j], N, wmma::mem_row_major);
     }
 }
 
-inline void launch_k09(const __half* A, const __half* B, float* C, int M, int N, int K,
-                       float alpha, float beta, cudaStream_t s) {
+inline void launch_k09(const __half* A, const __half* B, float* C, int M, int N, int K, float alpha, float beta,
+                       cudaStream_t s) {
   constexpr int BM = 128, BN = 128, BK = 32, WM = 64, WN = 32;
   dim3 grid(cdiv(N, BN), cdiv(M, BM));
   k09_wmma<BM, BN, BK, WM, WN><<<grid, (BM / WM) * (BN / WN) * 32, 0, s>>>(A, B, C, M, N, K, alpha, beta);

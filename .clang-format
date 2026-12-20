@@ -1,0 +1,39 @@
+---
+# Formatting for the C++/CUDA sources (.cu, .cuh, .cpp, .h).
+# Applied by VS Code (C/C++ extension) on "Format Document", or by hand:
+#   clang-format -i <file>
+Language: Cpp
+BasedOnStyle: LLVM
+Standard: c++17
+
+# Indentation: 2 spaces, no tabs
+IndentWidth: 2
+TabWidth: 2
+UseTab: Never
+ContinuationIndentWidth: 4
+AccessModifierOffset: -2
+IndentCaseLabels: true
+
+# Keep preprocessor directives where they are written, so `#pragma unroll`
+# can sit at the indentation of the loop it annotates. (Needs clang-format >= 21.)
+IndentPPDirectives: Leave
+
+# Lines: the kernels are dense, so allow longer lines than LLVM's 80
+ColumnLimit: 120
+
+# Keep short constructs on one line (common in the kernels:
+# `for (...) { a; b; }`, `if (cond) return;`, small lambdas)
+AllowShortBlocksOnASingleLine: Always
+AllowShortLoopsOnASingleLine: true
+AllowShortIfStatementsOnASingleLine: AllIfsAndElse
+AllowShortFunctionsOnASingleLine: All
+AllowShortLambdasOnASingleLine: All
+AllowShortCaseLabelsOnASingleLine: true
+
+PointerAlignment: Left
+DerivePointerAlignment: false
+
+# Do not touch include order (CUDA/CUTLASS headers can be order sensitive)
+# or hand-aligned comment blocks
+SortIncludes: Never
+ReflowComments: false

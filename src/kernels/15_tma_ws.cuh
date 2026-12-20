@@ -40,45 +40,55 @@ __device__ __forceinline__ void mbar_arrive(uint64_t* b) {
   asm volatile("mbarrier.arrive.shared::cta.b64 _, [%0];" ::"r"(saddr(b)) : "memory");
 }
 __device__ __forceinline__ void mbar_wait(uint64_t* b, uint32_t phase) {
-  asm volatile("{\n .reg .pred p;\n W_%=:\n mbarrier.try_wait.parity.shared::cta.b64 p, [%0], %1;\n @!p bra W_%=;\n}\n"
-               ::"r"(saddr(b)), "r"(phase) : "memory");
+  asm volatile(
+      "{\n .reg .pred p;\n W_%=:\n mbarrier.try_wait.parity.shared::cta.b64 p, [%0], %1;\n @!p bra W_%=;\n}\n" ::"r"(
+          saddr(b)),
+      "r"(phase)
+      : "memory");
 }
 // Destination state space .shared::cta (PTX ISA 8.6+), not .shared::cluster: this kernel is launched without a cluster,
 // and with ::cluster ptxas guards every TMA issue with a CTA-id check plus a cold-path call (30 extra CALL/STL SASS
 // instructions, found by scripts/sass_report.py). With ::cta the producer path is just UTMALDG.
 __device__ __forceinline__ void tma_2d(void* dst, const CUtensorMap* map, int c0, int c1, uint64_t* bar) {
-  asm volatile("cp.async.bulk.tensor.2d.shared::cta.global.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
-               ::"r"(saddr(dst)), "l"(map), "r"(c0), "r"(c1), "r"(saddr(bar)) : "memory");
+  asm volatile(
+      "cp.async.bulk.tensor.2d.shared::cta.global.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];" ::"r"(
+          saddr(dst)),
+      "l"(map), "r"(c0), "r"(c1), "r"(saddr(bar))
+      : "memory");
 }
 
-__global__ void __launch_bounds__(NT) k15_tma_ws(const __grid_constant__ CUtensorMap mapA, const __grid_constant__ CUtensorMap mapB,
-                                                 float* __restrict__ C, int M, int N, int K, float alpha, float beta) {
+__global__ void __launch_bounds__(NT)
+    k15_tma_ws(const __grid_constant__ CUtensorMap mapA, const __grid_constant__ CUtensorMap mapB,
+               float* __restrict__ C, int M, int N, int K, float alpha, float beta) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
   extern __shared__ uint8_t smem_raw[];
   // 1024-byte alignment: the 128B swizzle pattern is a function of address bits [4,10), so each box must start on a
   // 1024-byte boundary for "row" in the formula to be the row inside the box.
   uint8_t* base = reinterpret_cast<uint8_t*>((reinterpret_cast<uintptr_t>(smem_raw) + 1023) & ~uintptr_t(1023));
-  __half* As = reinterpret_cast<__half*>(base);                                  // [STAGES][BM][BK]  (TMA 64B swizzle)
-  __half* Bs = As + STAGES * A_STAGE;                                            // [STAGES][2][BK][64] (TMA 128B swizzle)
+  __half* As = reinterpret_cast<__half*>(base); // [STAGES][BM][BK]  (TMA 64B swizzle)
+  __half* Bs = As + STAGES * A_STAGE;           // [STAGES][2][BK][64] (TMA 128B swizzle)
   uint64_t* full = reinterpret_cast<uint64_t*>(Bs + STAGES * B_STAGE);
   uint64_t* empty = full + STAGES;
 
   const int tid = threadIdx.x, w = tid / 32, l = tid % 32;
   const int bm = blockIdx.y, bn = blockIdx.x, numK = K / BK;
   if (tid == 0) {
-    for (int s = 0; s < STAGES; ++s) { mbar_init(&full[s], 1); mbar_init(&empty[s], CONSUMERS); }
-    asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");          // visible to the async (TMA) proxy
+    for (int s = 0; s < STAGES; ++s) {
+      mbar_init(&full[s], 1);
+      mbar_init(&empty[s], CONSUMERS);
+    }
+    asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory"); // visible to the async (TMA) proxy
   }
   __syncthreads();
 
-  if (w == CONSUMERS) {                                                          // ---------------- producer warp
+  if (w == CONSUMERS) { // ---------------- producer warp
     if (l == 0) {
       for (int kt = 0; kt < numK; ++kt) {
         const int s = kt % STAGES;
-        if (kt >= STAGES) mbar_wait(&empty[s], ((kt / STAGES) - 1) & 1);         // all 8 consumers released slot s
+        if (kt >= STAGES) mbar_wait(&empty[s], ((kt / STAGES) - 1) & 1); // all 8 consumers released slot s
         mbar_expect_tx(&full[s], STAGE_BYTES);
-        tma_2d(As + s * A_STAGE, &mapA, kt * BK, bm * BM, &full[s]);             // A box: {k, row}
-        tma_2d(Bs + s * B_STAGE, &mapB, bn * BN, kt * BK, &full[s]);             // B boxes: {n, k}, two 64-column halves
+        tma_2d(As + s * A_STAGE, &mapA, kt * BK, bm * BM, &full[s]); // A box: {k, row}
+        tma_2d(Bs + s * B_STAGE, &mapB, bn * BN, kt * BK, &full[s]); // B boxes: {n, k}, two 64-column halves
         tma_2d(Bs + s * B_STAGE + B_HALF, &mapB, bn * BN + 64, kt * BK, &full[s]);
       }
     }
@@ -93,53 +103,61 @@ __global__ void __launch_bounds__(NT) k15_tma_ws(const __grid_constant__ CUtenso
     mbar_wait(&full[s], (kt / STAGES) & 1);
     const __half* a = As + s * A_STAGE;
     const __half* b = Bs + s * B_STAGE;
-#pragma unroll
+    #pragma unroll
     for (int kk = 0; kk < BK; kk += 16) {
       uint32_t fa[MI][4], fb[NI][2];
-#pragma unroll
-      for (int mi = 0; mi < MI; ++mi) {                                         // A: same fragment walk as kernel 10
+      #pragma unroll
+      for (int mi = 0; mi < MI; ++mi) { // A: same fragment walk as kernel 10
         const int r = warp_m * WM + mi * 16 + (l & 7) + 8 * (q & 1), c = kk / 8 + (q >> 1);
         ldmatrix_x4(fa[mi][0], fa[mi][1], fa[mi][2], fa[mi][3], &a[r * BK + ((c ^ ((r >> 1) & 3)) * 8)]);
       }
-#pragma unroll
-      for (int nj = 0; nj < NI / 2; ++nj) {                                     // B: chunk c of 16 -> half c/8, slot c%8 ^ k%8
+      #pragma unroll
+      for (int nj = 0; nj < NI / 2; ++nj) { // B: chunk c of 16 -> half c/8, slot c%8 ^ k%8
         const int r = kk + (l & 7) + 8 * (q & 1), c = (warp_n * WN) / 8 + 2 * nj + (q >> 1);
         ldmatrix_x4_trans(fb[2 * nj][0], fb[2 * nj][1], fb[2 * nj + 1][0], fb[2 * nj + 1][1],
                           &b[(c >> 3) * B_HALF + r * 64 + (((c & 7) ^ (r & 7)) * 8)]);
       }
-#pragma unroll
+      #pragma unroll
       for (int mi = 0; mi < MI; ++mi)
-#pragma unroll
+        #pragma unroll
         for (int ni = 0; ni < NI; ++ni) mma_m16n8k16_f16(acc[mi][ni], fa[mi], fb[ni]);
     }
     __syncwarp();
-    if (l == 0) mbar_arrive(&empty[s]);                                          // this warp is done reading slot s
+    if (l == 0) mbar_arrive(&empty[s]); // this warp is done reading slot s
   }
   // Epilogue identical to kernel 10: float2 per (row, 2 columns), C = alpha*acc + beta*C.
-#pragma unroll
+  #pragma unroll
   for (int mi = 0; mi < MI; ++mi)
-#pragma unroll
+    #pragma unroll
     for (int ni = 0; ni < NI; ++ni)
-#pragma unroll
+      #pragma unroll
       for (int h = 0; h < 2; ++h) {
         const int row = bm * BM + warp_m * WM + mi * 16 + (l >> 2) + 8 * h;
         const int col = bn * BN + warp_n * WN + ni * 8 + 2 * (l & 3);
         float2* cp = reinterpret_cast<float2*>(&C[(size_t)row * N + col]);
         float2 v = make_float2(alpha * acc[mi][ni][2 * h], alpha * acc[mi][ni][2 * h + 1]);
-        if (beta != 0.f) { const float2 o = *cp; v.x += beta * o.x; v.y += beta * o.y; }
+        if (beta != 0.f) {
+          const float2 o = *cp;
+          v.x += beta * o.x;
+          v.y += beta * o.y;
+        }
         *cp = v;
       }
 #endif
 }
 
-using EncodeFn = CUresult (*)(CUtensorMap*, CUtensorMapDataType, cuuint32_t, void*, const cuuint64_t*, const cuuint64_t*,
-                              const cuuint32_t*, const cuuint32_t*, CUtensorMapInterleave, CUtensorMapSwizzle,
-                              CUtensorMapL2promotion, CUtensorMapFloatOOBfill);
+using EncodeFn = CUresult (*)(CUtensorMap*, CUtensorMapDataType, cuuint32_t, void*, const cuuint64_t*,
+                              const cuuint64_t*, const cuuint32_t*, const cuuint32_t*, CUtensorMapInterleave,
+                              CUtensorMapSwizzle, CUtensorMapL2promotion, CUtensorMapFloatOOBfill);
 inline EncodeFn encoder() {
   static EncodeFn fn = [] {
-    void* f = nullptr; cudaDriverEntryPointQueryResult q;
+    void* f = nullptr;
+    cudaDriverEntryPointQueryResult q;
     CUDA_CHECK(cudaGetDriverEntryPoint("cuTensorMapEncodeTiled", &f, cudaEnableDefault, &q));
-    if (!f) { fprintf(stderr, "cuTensorMapEncodeTiled unavailable\n"); exit(1); }
+    if (!f) {
+      fprintf(stderr, "cuTensorMapEncodeTiled unavailable\n");
+      exit(1);
+    }
     return reinterpret_cast<EncodeFn>(f);
   }();
   return fn;
@@ -150,22 +168,31 @@ inline CUtensorMap make_map(const __half* p, int rows, int cols, int box_rows, i
   cuuint64_t dims[2] = {(cuuint64_t)cols, (cuuint64_t)rows}, strides[1] = {(cuuint64_t)cols * 2};
   cuuint32_t box[2] = {(cuuint32_t)box_cols, (cuuint32_t)box_rows}, es[2] = {1, 1};
   CUresult r = encoder()(&m, CU_TENSOR_MAP_DATA_TYPE_FLOAT16, 2, const_cast<__half*>(p), dims, strides, box, es,
-                         CU_TENSOR_MAP_INTERLEAVE_NONE, sw, CU_TENSOR_MAP_L2_PROMOTION_L2_128B, CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
-  if (r != CUDA_SUCCESS) { fprintf(stderr, "cuTensorMapEncodeTiled failed: %d\n", (int)r); exit(1); }
+                         CU_TENSOR_MAP_INTERLEAVE_NONE, sw, CU_TENSOR_MAP_L2_PROMOTION_L2_128B,
+                         CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
+  if (r != CUDA_SUCCESS) {
+    fprintf(stderr, "cuTensorMapEncodeTiled failed: %d\n", (int)r);
+    exit(1);
+  }
   return m;
 }
 
-inline void launch(const __half* A, const __half* B, float* C, int M, int N, int K, float alpha, float beta, cudaStream_t s) {
+inline void launch(const __half* A, const __half* B, float* C, int M, int N, int K, float alpha, float beta,
+                   cudaStream_t s) {
   // Tensor maps are encoded on the host; cache them so no host work lands between the timing events.
-  struct Key { const void *a, *b; int m, n, k; };
+  struct Key {
+    const void *a, *b;
+    int m, n, k;
+  };
   static Key key{nullptr, nullptr, 0, 0, 0};
   static CUtensorMap ma, mb;
   if (key.a != A || key.b != B || key.m != M || key.n != N || key.k != K) {
-    ma = make_map(A, M, K, BM, BK, CU_TENSOR_MAP_SWIZZLE_64B);    // A [M][K], box 256 x 32 (64-byte rows)
-    mb = make_map(B, K, N, BK, 64, CU_TENSOR_MAP_SWIZZLE_128B);   // B [K][N], box 32 x 64 (128-byte rows)
+    ma = make_map(A, M, K, BM, BK, CU_TENSOR_MAP_SWIZZLE_64B);  // A [M][K], box 256 x 32 (64-byte rows)
+    mb = make_map(B, K, N, BK, 64, CU_TENSOR_MAP_SWIZZLE_128B); // B [K][N], box 32 x 64 (128-byte rows)
     key = {A, B, M, N, K};
   }
-  static const bool ok = opt_in_smem(k15_tma_ws, kSmem); (void)ok;
+  static const bool ok = opt_in_smem(k15_tma_ws, kSmem);
+  (void)ok;
   k15_tma_ws<<<dim3(N / BN, M / BM), NT, kSmem, s>>>(ma, mb, C, M, N, K, alpha, beta);
 }
-}  // namespace k15
+} // namespace k15

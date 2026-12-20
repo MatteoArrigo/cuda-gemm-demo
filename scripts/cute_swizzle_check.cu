@@ -6,8 +6,7 @@
 
 using namespace cute;
 
-template <int BM, int BN, int BK, int WM, int WN, int S>
-static bool check() {
+template <int BM, int BN, int BK, int WM, int WN, int S> static bool check() {
   using C = k14::Cfg<BM, BN, BK, WM, WN, S>;
   constexpr int CA = BK / 8, RPL = (8 / CA) > 1 ? (8 / CA) : 1;
   auto sA = typename C::SmemLayoutA{};
@@ -15,19 +14,21 @@ static bool check() {
   long bad = 0, n = 0;
   for (int s = 0; s < S; ++s)
     for (int r = 0; r < BM; ++r)
-      for (int k = 0; k < BK; ++k, ++n) {        // kernel 10: As[s*BM*BK + r*BK + (c ^ ((r/RPL) % CA))*8 + k%8]
+      for (int k = 0; k < BK; ++k, ++n) { // kernel 10: As[s*BM*BK + r*BK + (c ^ ((r/RPL) % CA))*8 + k%8]
         const int c = k / 8, ref = s * BM * BK + r * BK + ((c ^ ((r / RPL) % CA)) * 8) + k % 8;
         if ((int)sA(r, k, s) != ref) ++bad;
       }
-  printf("A %dx%d x%d stages, %-16s: %ld / %ld offsets differ from kernel 10\n", BM, BK, S, BK == 32 ? "Swizzle<2,3,3>" : "Swizzle<3,3,3>", bad, n);
+  printf("A %dx%d x%d stages, %-16s: %ld / %ld offsets differ from kernel 10\n", BM, BK, S,
+         BK == 32 ? "Swizzle<2,3,3>" : "Swizzle<3,3,3>", bad, n);
   long badB = 0, nB = 0;
   for (int s = 0; s < S; ++s)
     for (int k = 0; k < BK; ++k)
-      for (int col = 0; col < BN; ++col, ++nB) {  // kernel 10: Bs[s*BK*BN + k*BN + ((col/8) ^ (k & 7))*8 + col%8]
+      for (int col = 0; col < BN; ++col, ++nB) { // kernel 10: Bs[s*BK*BN + k*BN + ((col/8) ^ (k & 7))*8 + col%8]
         const int ref = s * BK * BN + k * BN + (((col / 8) ^ (k & 7)) * 8) + col % 8;
         if ((int)sB(col, k, s) != ref) ++badB;
       }
-  printf("B %dx%d x%d stages, Swizzle<3,3,%d>  : %ld / %ld offsets differ from kernel 10\n", BK, BN, S, k14::ilog2(BN) - 3, badB, nB);
+  printf("B %dx%d x%d stages, Swizzle<3,3,%d>  : %ld / %ld offsets differ from kernel 10\n", BK, BN, S,
+         k14::ilog2(BN) - 3, badB, nB);
   return bad == 0 && badB == 0;
 }
 

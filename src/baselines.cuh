@@ -16,16 +16,15 @@
 // Part 1 baseline. CUBLAS_DEFAULT_MATH never uses TF32 for SGEMM (TF32 must be opted in via
 // CUBLAS_TF32_TENSOR_OP_MATH or the NVIDIA_TF32_OVERRIDE env var), so this is a true FP32
 // FFMA baseline. We set the mode explicitly to make that visible.
-inline void cublas_sgemm_rowmajor(cublasHandle_t h, const float* A, const float* B, float* C,
-                                  int M, int N, int K, float alpha, float beta) {
+inline void cublas_sgemm_rowmajor(cublasHandle_t h, const float* A, const float* B, float* C, int M, int N, int K,
+                                  float alpha, float beta) {
   CUBLAS_CHECK(cublasSetMathMode(h, CUBLAS_DEFAULT_MATH));
   CUBLAS_CHECK(cublasSgemm(h, CUBLAS_OP_N, CUBLAS_OP_N, N, M, K, &alpha, B, N, A, K, &beta, C, N));
 }
 
 // Part 2 baseline: FP16 inputs, FP32 output and accumulation, Tensor Cores allowed.
-inline void cublas_gemmex_f16_rowmajor(cublasHandle_t h, const __half* A, const __half* B, float* C,
-                                       int M, int N, int K, float alpha, float beta) {
-  CUBLAS_CHECK(cublasGemmEx(h, CUBLAS_OP_N, CUBLAS_OP_N, N, M, K, &alpha,
-                            B, CUDA_R_16F, N, A, CUDA_R_16F, K, &beta,
-                            C, CUDA_R_32F, N, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP));
+inline void cublas_gemmex_f16_rowmajor(cublasHandle_t h, const __half* A, const __half* B, float* C, int M, int N,
+                                       int K, float alpha, float beta) {
+  CUBLAS_CHECK(cublasGemmEx(h, CUBLAS_OP_N, CUBLAS_OP_N, N, M, K, &alpha, B, CUDA_R_16F, N, A, CUDA_R_16F, K, &beta, C,
+                            CUDA_R_32F, N, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP));
 }
