@@ -47,7 +47,7 @@ struct KernelInfo {
   bool bias_relu = false; // epilogue is relu(alpha*AB + beta*C + bias[col]); reference must match
 };
 
-static cublasHandle_t g_cublas;
+static cublasHandle_t g_cublas; // g_cublas := shared cuBLAS handle (baselines and reference)
 
 static std::vector<KernelInfo> registry() {
   std::vector<KernelInfo> r;
@@ -248,7 +248,7 @@ int main(int argc, char** argv) {
     for (auto& k : reg) printf("%d %s\n", k.id, k.name);
     return 0;
   }
-  const KernelInfo* ki = nullptr;
+  const KernelInfo* ki = nullptr; // ki := the kernel selected with --kernel
   for (auto& k : reg)
     if (k.id == kid) ki = &k;
   if (!ki) {
@@ -262,7 +262,7 @@ int main(int argc, char** argv) {
   }
 
   CUBLAS_CHECK(cublasCreate(&g_cublas));
-  const size_t nA = (size_t)M * K, nB = (size_t)K * N, nC = (size_t)M * N;
+  const size_t nA = (size_t)M * K, nB = (size_t)K * N, nC = (size_t)M * N; // element counts of A, B, C
 
   // Host data (fixed seed). A, B, and the initial C are all in [-1, 1].
   std::vector<float> hA(nA), hB(nB), hC(nC), hBias(N);
@@ -274,7 +274,7 @@ int main(int argc, char** argv) {
   CUDA_CHECK(cudaMalloc(&dBias, N * 4));
   CUDA_CHECK(cudaMemcpy(dBias, hBias.data(), N * 4, cudaMemcpyHostToDevice));
 
-  float *dA32, *dB32, *dC, *dC0;
+  float *dA32, *dB32, *dC, *dC0; // dC0 := pristine initial C, copied into dC before each check
   CUDA_CHECK(cudaMalloc(&dA32, nA * 4));
   CUDA_CHECK(cudaMalloc(&dB32, nB * 4));
   CUDA_CHECK(cudaMalloc(&dC, nC * 4));
@@ -306,7 +306,7 @@ int main(int argc, char** argv) {
 
   // ---------------- correctness (against the cuBLAS result of the same precision) -------
   const char* status = "NOCHECK";
-  double rel = -1, tol = 0, cpu_rel = -1;
+  double rel = -1, tol = 0, cpu_rel = -1; // rel := vs cuBLAS, cpu_rel := vs FP64 CPU samples, tol := gate
   if (check) {
     float* dRef;
     CUDA_CHECK(cudaMalloc(&dRef, nC * 4));
@@ -331,7 +331,7 @@ int main(int argc, char** argv) {
     // randomly chosen C entries on the CPU in double precision (FP16 kernels use the
     // FP16-rounded inputs). Reported as cpu_rel_err (max error / max |ref| over the samples).
     {
-      uint32_t st = 99u;
+      uint32_t st = 99u; // st := xorshift state picking the sampled (i, j)
       double e = 0, m = 0;
       for (int s = 0; s < 512; ++s) {
         st ^= st << 13;
@@ -351,7 +351,7 @@ int main(int argc, char** argv) {
           }
           acc += a * b;
         }
-        double expect = alpha * acc + beta * hC[(size_t)i * N + j];
+        double expect = alpha * acc + beta * hC[(size_t)i * N + j]; // expect := FP64 reference of C[i][j]
         if (ki->bias_relu) expect = std::max(0.0, expect + hBias[j]);
         track_max(e, std::fabs(got[(size_t)i * N + j] - expect));
         m = std::max(m, std::fabs(expect));
@@ -377,7 +377,7 @@ int main(int argc, char** argv) {
     CUDA_CHECK(cudaGetLastError());
     if (i >= warmup) ms.push_back(t);
   }
-  double med = median(ms), mn = *std::min_element(ms.begin(), ms.end());
+  double med = median(ms), mn = *std::min_element(ms.begin(), ms.end()); // med / mn := median / best time (ms)
   double tflops = 2.0 * M * N * K / (med * 1e-3) / 1e12;
   printf("RESULT kernel=%d name=%s dtype=%s M=%d N=%d K=%d status=%s rel_err=%.3e cpu_rel_err=%.3e tol=%.3e "
          "median_ms=%.4f min_ms=%.4f tflops=%.3f reps=%d warmup=%d flush=%d\n",

@@ -3,6 +3,7 @@
 Interleaved rounds + median (the GPU is a power-capped laptop part: only same-round comparisons are meaningful)."""
 import argparse, csv, re, statistics, subprocess, sys
 
+# run := one ./attn run, its RESULT line as a dict (None on failure)
 def run(exe, impl, B, H, S, D, causal, variant, reps, check=False):
     cmd = [exe, "--impl", impl, "--b", str(B), "--h", str(H), "--s", str(S), "--d", str(D),
            "--variant", str(variant), "--reps", str(reps)] + (["--causal"] if causal else []) + (["--check"] if check else [])
@@ -20,10 +21,10 @@ def main():
     H = 16
     rows = []
     # ---- 1. tile-variant tuning at S=4096 ----
-    tune = []
+    tune = []  # tune := one row per (D, causal, variant), median TFLOPS
     for D in (64, 128):
         for causal in (0, 1):
-            res = {v: [] for v in range(4)}
+            res = {v: [] for v in range(4)}  # res[v] := TFLOPS of variant v, one per round
             for r in range(a.rounds):
                 for v in range(4):
                     x = run(a.exe, "flash", 4, H, 4096, D, causal, v, 15)
@@ -33,7 +34,7 @@ def main():
                 print("tune", tune[-1], flush=True)
     with open(a.tuning_out, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=["D", "causal", "variant", "tflops"]); w.writeheader(); w.writerows(tune)
-    best = {}
+    best = {}  # best[(D, causal)] := fastest tile variant
     for D in (64, 128):
         for causal in (0, 1):
             c = [t for t in tune if t["D"] == D and t["causal"] == causal]
@@ -41,10 +42,10 @@ def main():
     print("best variants", best, flush=True)
     # ---- 2. sweep over sequence length ----
     cfgs = [(D, c, S) for D in (64, 128) for c in (0, 1) for S in (512, 1024, 2048, 4096, 8192)]
-    acc = {}
+    acc = {}  # acc[(D, causal, S, impl)] := list of (tflops, median_ms, B), one per round
     for r in range(a.rounds):
         for (D, c, S) in cfgs:
-            B = max(1, a.tokens // S)
+            B = max(1, a.tokens // S)  # B := batch giving ~a.tokens tokens
             for impl in ("flash", "unfused"):
                 x = run(a.exe, impl, B, H, S, D, c, best[(D, c)], 15)
                 if x: acc.setdefault((D, c, S, impl), []).append((float(x["tflops"]), float(x["median_ms"]), B))

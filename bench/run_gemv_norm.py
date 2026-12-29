@@ -21,6 +21,7 @@ def run(cmd):
     return r[0]
 
 
+# sweep := check gate + timed rounds + CSV for one kernel family
 def sweep(kind, a, sampler, peak, gpu, date):
     if kind == "gemv":
         shapes = [(4096, 4096), (11008, 4096), (4096, 11008)]
@@ -34,14 +35,14 @@ def sweep(kind, a, sampler, peak, gpu, date):
         cmd = lambda impl, c, extra: ["build-sm120/norm", "--impl", impl, "--t", str(c[0]), "--h", str(c[1])] + extra
         keys = ("T", "H")
     if a.quick: cfgs = cfgs[:2]
-    ok = {}
+    ok = {}  # ok[(impl, c)] := RESULT of the --check run
     for c in cfgs:
         for impl in impls:
             r = run(cmd(impl, c, ["--check", "--reps", "1", "--warmup", "0"]))
             ok[(impl, c)] = r
             if r["status"] != "PASS": print("!! check", kind, impl, c, r, file=sys.stderr)
     print(kind, "checks:", sum(r["status"] == "PASS" for r in ok.values()), "PASS of", len(ok), flush=True)
-    acc = {}
+    acc = {}  # acc[(impl, c)] := timings + clocks over rounds
     def add(impl, c, r, clk):
         e = acc.setdefault((impl, c), {"ms": [], "sm": [], "mem": [], "x": r})
         e["ms"].append(float(r["median_ms"])); e["sm"].append(clk[0]); e["mem"].append(clk[1])

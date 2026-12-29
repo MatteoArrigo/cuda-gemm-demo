@@ -5,8 +5,9 @@ The target architecture comes from TORCH_CUDA_ARCH_LIST (default 12.0 = sm_120, 
 import os
 from torch.utils.cpp_extension import load as _load
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.abspath(__file__))  # HERE := python/, ROOT := repo root
 ROOT = os.path.dirname(HERE)
+# BUILD_DIR := JIT build cache (reused across runs)
 BUILD_DIR = os.path.join(os.path.expanduser("~"), ".cache", "cuda_gemm_ext")
 
 

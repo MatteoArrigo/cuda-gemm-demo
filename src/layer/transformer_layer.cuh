@@ -39,13 +39,13 @@ struct LayerBuffers {
 // ---- LayerNorm: one block per row, dm/8 threads, 8 halves (one 16-byte vector) per thread, FP32 statistics ----
 __global__ void layernorm_kernel(const __half* __restrict__ x, const __half* __restrict__ g,
                                  const __half* __restrict__ b, __half* __restrict__ y, int dm) {
-  const size_t row = blockIdx.x;
-  const int t = threadIdx.x, nw = blockDim.x / 32;
-  __shared__ float red[32];
-  uint4 raw = reinterpret_cast<const uint4*>(x + row * dm)[t];
-  const __half* hv = reinterpret_cast<const __half*>(&raw);
-  float v[8];
-  float sum = 0.f;
+  const size_t row = blockIdx.x;                   // row := token handled by this block
+  const int t = threadIdx.x, nw = blockDim.x / 32; // t := 8-element group of the row, nw := warps per block
+  __shared__ float red[32]; // red[i] := per-warp sum of 8*32=256 elements independently processed by each warp
+  uint4 raw = reinterpret_cast<const uint4*>(x + row * dm)[t]; // raw := x[row][8t .. 8t+7], one 16 B load
+  const __half* hv = reinterpret_cast<const __half*>(&raw);    // hv := raw seen as 8 halves (no copy)
+  float v[8];                                                  // v := the same 8 values in FP32, kept for both passes
+  float sum = 0.f;                                             // sum := this thread's partial sum of x
   #pragma unroll
   for (int i = 0; i < 8; ++i) {
     v[i] = __half2float(hv[i]);
@@ -61,17 +61,18 @@ __global__ void layernorm_kernel(const __half* __restrict__ x, const __half* __r
     return r;
   };
   const float mean = bsum(sum) / dm;
-  float sq = 0.f;
+  float sq = 0.f; // sq := this thread's partial sum of (x - mean)^2
   #pragma unroll
   for (int i = 0; i < 8; ++i) {
     float d = v[i] - mean;
     sq += d * d;
   }
-  const float rstd = rsqrtf(bsum(sq) / dm + 1e-5f);
+  const float rstd = rsqrtf(bsum(sq) / dm + 1e-5f); // rstd := 1 / sqrt(var + eps)
+  // gr, br := 8 gains / biases
   uint4 gr = reinterpret_cast<const uint4*>(g)[t], br = reinterpret_cast<const uint4*>(b)[t];
   const __half* gv = reinterpret_cast<const __half*>(&gr);
   const __half* bv = reinterpret_cast<const __half*>(&br);
-  uint4 out;
+  uint4 out; // out := 8 normalised halves, stored with one 16 B write
   __half* ov = reinterpret_cast<__half*>(&out);
   #pragma unroll
   for (int i = 0; i < 8; ++i) ov[i] = __float2half((v[i] - mean) * rstd * __half2float(gv[i]) + __half2float(bv[i]));
@@ -85,12 +86,12 @@ inline void layernorm(const __half* x, const __half* g, const __half* b, __half*
 // y = [gelu](y + bias) [+ residual]   (in place on y; FP16)
 __global__ void bias_act_res_kernel(__half* __restrict__ y, const __half* __restrict__ bias,
                                     const __half* __restrict__ res, int N, size_t total8, bool gelu) {
-  size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x;
+  size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; // i := index of this thread's 8-element group
   if (i >= total8) return;
-  uint4 yr = reinterpret_cast<uint4*>(y)[i];
+  uint4 yr = reinterpret_cast<uint4*>(y)[i]; // yr := y[8i .. 8i+7]
   __half* yv = reinterpret_cast<__half*>(&yr);
-  const int c0 = (int)((i * 8) % N);
-  uint4 rr;
+  const int c0 = (int)((i * 8) % N); // c0 := column of the first of the 8 elements (N % 8 == 0)
+  uint4 rr;                          // rr := residual[8i .. 8i+7] (only if res)
   const __half* rv = nullptr;
   if (res) {
     rr = reinterpret_cast<const uint4*>(res)[i];
@@ -150,8 +151,9 @@ inline void layer_fused(const LayerDims& d, const LayerWeights& w, const LayerBu
 inline void layer_library(cublasHandle_t cb, const LayerDims& d, const LayerWeights& w, const LayerBuffers& bf,
                           const __half* x, __half* y, cudaStream_t s) {
   const int T = d.T(), dm = d.dm(), dff = d.dff();
+  // epi := separate in-place epilogue pass over buf [T, N]
   auto epi = [&](__half* buf, const __half* bias, const __half* res, int N, bool gelu) {
-    size_t total8 = (size_t)T * N / 8;
+    size_t total8 = (size_t)T * N / 8; // total8 := 8-element groups in buf
     bias_act_res_kernel<<<(unsigned)((total8 + 255) / 256), 256, 0, s>>>(buf, bias, res, N, total8, gelu);
   };
   layernorm(x, w.ln1_g, w.ln1_b, bf.h, T, dm, s);

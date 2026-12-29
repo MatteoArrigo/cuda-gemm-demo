@@ -11,7 +11,7 @@ template <int BM, int BN, int BK, int WM, int WN, int S> static bool check() {
   constexpr int CA = BK / 8, RPL = (8 / CA) > 1 ? (8 / CA) : 1;
   auto sA = typename C::SmemLayoutA{};
   auto sB = typename C::SmemLayoutB{};
-  long bad = 0, n = 0;
+  long bad = 0, n = 0; // bad := mismatching A offsets, n := offsets checked
   for (int s = 0; s < S; ++s)
     for (int r = 0; r < BM; ++r)
       for (int k = 0; k < BK; ++k, ++n) { // kernel 10: As[s*BM*BK + r*BK + (c ^ ((r/RPL) % CA))*8 + k%8]
@@ -20,7 +20,7 @@ template <int BM, int BN, int BK, int WM, int WN, int S> static bool check() {
       }
   printf("A %dx%d x%d stages, %-16s: %ld / %ld offsets differ from kernel 10\n", BM, BK, S,
          BK == 32 ? "Swizzle<2,3,3>" : "Swizzle<3,3,3>", bad, n);
-  long badB = 0, nB = 0;
+  long badB = 0, nB = 0; // badB := mismatching B offsets, nB := offsets checked
   for (int s = 0; s < S; ++s)
     for (int k = 0; k < BK; ++k)
       for (int col = 0; col < BN; ++col, ++nB) { // kernel 10: Bs[s*BK*BN + k*BN + ((col/8) ^ (k & 7))*8 + col%8]

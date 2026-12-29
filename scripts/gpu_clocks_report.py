@@ -13,6 +13,7 @@ Writes results/kaggle_gpu_clocks_by_step.csv. Samples are 500 ms apart, so short
 """
 import argparse, collections, csv, datetime as dt, os, statistics as st
 
+# BITS := NVML clocks_event_reasons bit -> short name
 BITS = {0x1: "GpuIdle", 0x2: "AppClocks", 0x4: "SwPowerCap", 0x8: "HwSlowdown", 0x20: "SwThermal",
         0x40: "HwThermal", 0x80: "HwPowerBrake"}
 
@@ -28,11 +29,12 @@ ap.add_argument("--busy-watts", type=float, default=40.0)
 ap.add_argument("--out", default="results/kaggle_gpu_clocks_by_step.csv")
 a = ap.parse_args()
 
+# steps := run steps with their local [t0, t1) time window
 steps = list(csv.DictReader(open(os.path.join(a.run_dir, "steps.tsv")), delimiter="\t"))
 for s in steps:
     s["t0"] = dt.datetime.strptime(s["start_local"], "%Y/%m/%d %H:%M:%S")
     s["t1"] = s["t0"] + dt.timedelta(seconds=int(s["seconds"]) + 1)
-S = collections.defaultdict(list)
+S = collections.defaultdict(list)  # S[(step, gpu)] := samples (sm MHz, temp C, power W, reasons)
 rows = list(csv.reader(open(os.path.join(a.run_dir, "gpu_clocks.csv"))))
 for r in rows[1:]:
     if len(r) < 7: continue
@@ -47,7 +49,7 @@ for r in rows[1:]:
 out = []
 for s in steps:
     for g in sorted({g for (st_, g) in S if st_ == s["step"]}):
-        v = S[(s["step"], g)]; b = [x for x in v if x[2] >= a.busy_watts]
+        v = S[(s["step"], g)]; b = [x for x in v if x[2] >= a.busy_watts]  # v := all samples, b := busy samples
         row = dict(step=s["step"], gpu=g, samples=len(v), sm_mhz_median_all=st.median(x[0] for x in v),
                    busy_samples=len(b))
         if b:
@@ -65,7 +67,7 @@ for r in out:
         print(f"{r['step']:32s} gpu{r['gpu']} busy {r['busy_samples']:3d}/{r['samples']:3d}  SM MHz median "
               f"{r['busy_sm_mhz_median']:5.0f} [{r['busy_sm_mhz_min']:.0f}-{r['busy_sm_mhz_max']:.0f}]  "
               f"{r['busy_power_w_median']:5.1f} W  max {r['temp_c_max']:.0f} C  {r['busy_reasons']}")
-allb = [x for v in S.values() for x in v if x[2] >= a.busy_watts]
+allb = [x for v in S.values() for x in v if x[2] >= a.busy_watts]  # allb := busy samples of the whole run
 if allb:
     pc = sum("SwPowerCap" in x[3] for x in allb)
     th = sum("Thermal" in x[3] for x in allb)

@@ -13,7 +13,7 @@ void ext_gemm_f16(const void* X, const void* W, void* Y, int M, int N, int K, in
 void ext_flash_attn(const void* q, const void* k, const void* v, void* o, int B, int H, int S, int D, bool causal,
                     const long long* qs, const long long* ks, const long long* vs, const long long* os,
                     cudaStream_t s) {
-  AttnParams p{};
+  AttnParams p{}; // p := kernel parameters filled from the torch strides
   p.q = (const __half*)q;
   p.k = (const __half*)k;
   p.v = (const __half*)v;

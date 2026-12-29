@@ -53,41 +53,43 @@ __global__ void __launch_bounds__((BM / WM) * (BN / WN) * 32)
             const float* __restrict__ bias, int M, int N, int K, float alpha, float beta,
             __half* __restrict__ Ch = nullptr, const __half* __restrict__ biash = nullptr,
             const __half* __restrict__ Res = nullptr) {
-  constexpr int WARPS_N = BN / WN, NT = (BM / WM) * WARPS_N * 32;
-  constexpr int MI = WM / 16, NI = WN / 8;
-  constexpr int CA = BK / 8, CB = BN / 8; // 16-byte chunks per smem row
-  constexpr int RPL = (8 / CA) > 1 ? (8 / CA) : 1;
-  constexpr int A_STAGE = BM * BK, B_STAGE = BK * BN; // halves per stage
-  constexpr int A_CP = BM * BK / 8 / NT, B_CP = BK * BN / 8 / NT;
+  constexpr int WARPS_N = BN / WN, NT = (BM / WM) * WARPS_N * 32; // WARPS_N := warps along N, NT := threads per block
+  constexpr int MI = WM / 16, NI = WN / 8;                        // MI x NI := m16n8 mma tiles per warp
+  constexpr int CA = BK / 8, CB = BN / 8;                         // 16-byte chunks per smem row
+  constexpr int RPL = (8 / CA) > 1 ? (8 / CA) : 1;                // RPL := A rows per 128-byte bank line
+  constexpr int A_STAGE = BM * BK, B_STAGE = BK * BN;             // halves per stage
+  constexpr int A_CP = BM * BK / 8 / NT, B_CP = BK * BN / 8 / NT; // A_CP / B_CP := 16 B cp.async per thread per tile
   static_assert(BM * BK / 8 % NT == 0 && BK * BN / 8 % NT == 0, "tile copies must divide evenly");
   static_assert(NI % 2 == 0 && BK % 16 == 0 && CB >= 8, "ldmatrix.x4.trans covers two n8 tiles");
   extern __shared__ __align__(128) __half smem_h[];
   __half* As = smem_h;                    // [STAGES][BM][BK] (swizzled)
   __half* Bs = smem_h + STAGES * A_STAGE; // [STAGES][BK][BN] (swizzled)
 
-  const int tid = threadIdx.x, w = tid / 32, l = tid % 32;
-  const int warp_m = w / WARPS_N, warp_n = w % WARPS_N;
+  const int tid = threadIdx.x, w = tid / 32, l = tid % 32; // w := warp id, l := lane id
+  const int warp_m = w / WARPS_N, warp_n = w % WARPS_N;    // (warp_m, warp_n) := warp position in the block tile
   // Which C tile does this block own?
-  int bm_idx = blockIdx.y, bn_idx = blockIdx.x;
+  int bm_idx = blockIdx.y, bn_idx = blockIdx.x; // (bm_idx, bn_idx) := tile-row / tile-column of C
   if constexpr (GROUP > 0) {
     const int gm = cdiv(M, BM), gn = cdiv(N, BN);
+    // width := blocks per group, grp := group id, first := its first tile-row
     const int width = GROUP * gn, grp = blockIdx.x / width, first = grp * GROUP;
+    // gsz := tile-rows in this group (last may be short), r := id inside it
     const int gsz = min(gm - first, GROUP), r = blockIdx.x % width;
     bm_idx = first + r % gsz; // walk down GROUP tile-rows ...
     bn_idx = r / gsz;         // ... then step to the next tile-column
   }
-  const __half* Ablk = A + (size_t)bm_idx * BM * K;
-  const __half* Bblk = B + (size_t)bn_idx * BN;
+  const __half* Ablk = A + (size_t)bm_idx * BM * K; // Ablk := first row of this block's A row-panel
+  const __half* Bblk = B + (size_t)bn_idx * BN;     // Bblk := first column of this block's B column-panel
 
   auto swzA = [](int r, int c) { return (c ^ ((r / RPL) % CA)) * 8; }; // -> half offset in row
-  auto swzB = [](int r, int c) { return (c ^ (r & 7)) * 8; };
+  auto swzB = [](int r, int c) { return (c ^ (r & 7)) * 8; };          // -> half offset in row
 
   auto load_tile = [&](int slot, int kt) {
     #pragma unroll
     for (int i = 0; i < A_CP; ++i) {
-      int idx = tid + i * NT, r = idx / CA, c = idx % CA;
+      int idx = tid + i * NT, r = idx / CA, c = idx % CA; // (r, c) := A tile row / logical 16 B chunk
       if constexpr (EDGE) {
-        const bool ok = (bm_idx * BM + r < M) && (kt * BK + c * 8 < K);
+        const bool ok = (bm_idx * BM + r < M) && (kt * BK + c * 8 < K); // ok := chunk lies inside A (else zero-fill)
         cp_async16_zfill(&As[slot * A_STAGE + r * BK + swzA(r, c)], ok ? &Ablk[(size_t)r * K + kt * BK + c * 8] : A,
                          ok);
       } else {
@@ -96,9 +98,9 @@ __global__ void __launch_bounds__((BM / WM) * (BN / WN) * 32)
     }
     #pragma unroll
     for (int i = 0; i < B_CP; ++i) {
-      int idx = tid + i * NT, r = idx / CB, c = idx % CB;
+      int idx = tid + i * NT, r = idx / CB, c = idx % CB; // (r, c) := B tile row / logical 16 B chunk
       if constexpr (EDGE) {
-        const bool ok = (kt * BK + r < K) && (bn_idx * BN + c * 8 < N);
+        const bool ok = (kt * BK + r < K) && (bn_idx * BN + c * 8 < N); // ok := chunk lies inside B (else zero-fill)
         cp_async16_zfill(&Bs[slot * B_STAGE + r * BN + swzB(r, c)], ok ? &Bblk[(size_t)(kt * BK + r) * N + c * 8] : B,
                          ok);
       } else {
@@ -107,36 +109,36 @@ __global__ void __launch_bounds__((BM / WM) * (BN / WN) * 32)
     }
   };
 
-  const int numK = cdiv(K, BK);
+  const int numK = cdiv(K, BK); // numK := number of K-tiles (last one may be partial with EDGE)
   #pragma unroll
   for (int s = 0; s < STAGES - 1; ++s) {
     if (s < numK) load_tile(s, s);
     cp_async_commit();
   }
 
-  float acc[MI][NI][4] = {};
-  const int q = l >> 3; // which of the 4 ldmatrix matrices this lane addresses
+  float acc[MI][NI][4] = {}; // acc[mi][ni][0..3] := c0..c3 of m16n8 tile (mi, ni), FP32
+  const int q = l >> 3;      // which of the 4 ldmatrix matrices this lane addresses
   for (int kt = 0; kt < numK; ++kt) {
     cp_async_wait<STAGES - 2>();
     __syncthreads();
     if (kt + STAGES - 1 < numK) load_tile((kt + STAGES - 1) % STAGES, kt + STAGES - 1);
     cp_async_commit();
 
-    const __half* a = As + (kt % STAGES) * A_STAGE;
-    const __half* b = Bs + (kt % STAGES) * B_STAGE;
+    const __half* a = As + (kt % STAGES) * A_STAGE; // a := ring slot holding A tile kt
+    const __half* b = Bs + (kt % STAGES) * B_STAGE; // b := ring slot holding B tile kt
     #pragma unroll
-    for (int kk = 0; kk < BK; kk += 16) {
-      uint32_t fa[MI][4], fb[NI][2];
+    for (int kk = 0; kk < BK; kk += 16) { // kk := first k of the current k16 mma step
+      uint32_t fa[MI][4], fb[NI][2];      // fa[mi] := A regs a0..a3, fb[ni] := B regs b0..b1 (2 halves each)
       #pragma unroll
       for (int mi = 0; mi < MI; ++mi) {
-        int r = warp_m * WM + mi * 16 + (l & 7) + 8 * (q & 1);
-        int c = kk / 8 + (q >> 1);
+        int r = warp_m * WM + mi * 16 + (l & 7) + 8 * (q & 1); // r := A tile row whose address this lane supplies
+        int c = kk / 8 + (q >> 1);                             // c := logical k-chunk of that row
         ldmatrix_x4(fa[mi][0], fa[mi][1], fa[mi][2], fa[mi][3], &a[r * BK + swzA(r, c)]);
       }
       #pragma unroll
       for (int nj = 0; nj < NI / 2; ++nj) {
-        int r = kk + (l & 7) + 8 * (q & 1);
-        int c = (warp_n * WN) / 8 + 2 * nj + (q >> 1);
+        int r = kk + (l & 7) + 8 * (q & 1);            // r := B tile row (k) whose address this lane supplies
+        int c = (warp_n * WN) / 8 + 2 * nj + (q >> 1); // c := logical n-chunk of that row
         ldmatrix_x4_trans(fb[2 * nj][0], fb[2 * nj][1], fb[2 * nj + 1][0], fb[2 * nj + 1][1], &b[r * BN + swzB(r, c)]);
       }
       #pragma unroll
@@ -153,8 +155,8 @@ __global__ void __launch_bounds__((BM / WM) * (BN / WN) * 32)
     for (int ni = 0; ni < NI; ++ni)
       #pragma unroll
       for (int h = 0; h < 2; ++h) {
-        const int r = bm_idx * BM + warp_m * WM + mi * 16 + (l >> 2) + 8 * h;
-        const int c = bn_idx * BN + warp_n * WN + ni * 8 + (l & 3) * 2;
+        const int r = bm_idx * BM + warp_m * WM + mi * 16 + (l >> 2) + 8 * h; // r := global row of c[2h], c[2h+1]
+        const int c = bn_idx * BN + warp_n * WN + ni * 8 + (l & 3) * 2; // c := global col of c[2h] (c+1 for c[2h+1])
         if (EDGE && (r >= M || c >= N)) continue;
         if constexpr (EPI >= 2) { // FP16-output epilogues (fused bias / GELU / residual)
           float x = alpha * acc[mi][ni][2 * h + 0] + __half2float(biash[c]);
@@ -188,7 +190,7 @@ __global__ void bias_relu_kernel(float* C, const float* __restrict__ bias, int M
   size_t i = (blockIdx.x * (size_t)blockDim.x + threadIdx.x) * 4; // N % 4 == 0
   if (i >= (size_t)M * N) return;
   float4 v = *reinterpret_cast<float4*>(&C[i]);
-  const int c = (int)(i % N);
+  const int c = (int)(i % N); // c := column of v.x (bias index)
   v.x = fmaxf(v.x + bias[c], 0.f);
   v.y = fmaxf(v.y + bias[c + 1], 0.f);
   v.z = fmaxf(v.z + bias[c + 2], 0.f);
@@ -201,14 +203,14 @@ template <int BM = 256, int BN = 128, int BK = 32, int WM = 64, int WN = 64, int
 inline void launch_k10(const __half* A, const __half* B, float* C, int M, int N, int K, float alpha, float beta,
                        cudaStream_t s, const float* bias = nullptr, __half* Ch = nullptr, const __half* biash = nullptr,
                        const __half* Res = nullptr) {
-  constexpr size_t smem = (size_t)STAGES * (BM * BK + BK * BN) * sizeof(__half);
-  auto fast = k10_mma<BM, BN, BK, WM, WN, STAGES, false, GROUP, EPI>; // tile-aligned shapes: no predication
+  constexpr size_t smem = (size_t)STAGES * (BM * BK + BK * BN) * sizeof(__half); // smem := bytes for the whole ring
+  auto fast = k10_mma<BM, BN, BK, WM, WN, STAGES, false, GROUP, EPI>;            // tile-aligned shapes: no predication
   auto edge = k10_mma<BM, BN, BK, WM, WN, STAGES, true, GROUP, EPI>;
   static const bool smem_ok = opt_in_smem(fast, smem) && opt_in_smem(edge, smem);
   (void)smem_ok;
-  const bool aligned = (M % BM == 0) && (N % BN == 0) && (K % BK == 0);
+  const bool aligned = (M % BM == 0) && (N % BN == 0) && (K % BK == 0); // aligned := no partial tiles -> fast kernel
   const int gm = cdiv(M, BM), gn = cdiv(N, BN);
-  const dim3 grid = GROUP > 0 ? dim3(gm * gn) : dim3(gn, gm);
+  const dim3 grid = GROUP > 0 ? dim3(gm * gn) : dim3(gn, gm); // grid := 1-D (decoded in-kernel) or 2-D
   (aligned ? fast : edge)<<<grid, (BM / WM) * (BN / WN) * 32, smem, s>>>(A, B, C, bias, M, N, K, alpha, beta, Ch, biash,
                                                                          Res);
 }

@@ -30,21 +30,21 @@ __global__ void __launch_bounds__((BM / TM) * (BN / TN))
                    float alpha, float beta) {
   static_assert(TM == 8 && TN == 8, "mapping below assumes two 4-wide bands per dimension");
   constexpr int NT = (BM / TM) * (BN / TN);
-  constexpr int LDA = BM + 4; // padded row stride of transposed A tile
-  constexpr int A_F4 = BM * BK / 4, B_F4 = BK * BN / 4;
+  constexpr int LDA = BM + 4;                           // padded row stride of transposed A tile
+  constexpr int A_F4 = BM * BK / 4, B_F4 = BK * BN / 4; // A_F4 / B_F4 := float4 vectors in one A / B tile
   static_assert(A_F4 == NT && B_F4 == NT, "one float4 per thread per tile");
   __shared__ __align__(16) float As[BK * LDA]; // As[k*LDA + m]
   __shared__ __align__(16) float Bs[BK * BN];  // Bs[k*BN + n]
 
   const int tid = threadIdx.x;
-  const int tx = tid % (BN / TN), ty = tid / (BN / TN);
+  const int tx = tid % (BN / TN), ty = tid / (BN / TN); // ty := 4-row band index, tx := 4-col band index (see (3))
   const float* Ablk = A + (size_t)blockIdx.y * BM * K;
   const float* Bblk = B + (size_t)blockIdx.x * BN;
-  const int a_row = tid / (BK / 4), a_c4 = tid % (BK / 4);
-  const int b_row = tid / (BN / 4), b_c4 = tid % (BN / 4);
+  const int a_row = tid / (BK / 4), a_c4 = tid % (BK / 4); // (a_row, a_c4) := row and float4 column of A I load
+  const int b_row = tid / (BN / 4), b_c4 = tid % (BN / 4); // (b_row, b_c4) := row and float4 column of B I load
 
-  float acc[TM][TN] = {};
-  float ra[TM], rb[TN];
+  float acc[TM][TN] = {}; // acc[i][j] := output (row band i/4, col band j/4), see mapping (3)
+  float ra[TM], rb[TN];   // ra := 8 A values (two 4-row bands), rb := 8 B values (two 4-col bands)
   for (int t = 0; t < K; t += BK) {
     float4 va = *reinterpret_cast<const float4*>(&Ablk[(size_t)a_row * K + t + 4 * a_c4]);
     As[(4 * a_c4 + 0) * LDA + a_row] = va.x; // transpose while storing
@@ -70,10 +70,10 @@ __global__ void __launch_bounds__((BM / TM) * (BN / TN))
   // Epilogue: each (i-band, j-band) is a 4-wide contiguous run -> float4 load/store of C.
   #pragma unroll
   for (int i = 0; i < TM; ++i) {
-    const int r = (i < 4) ? ty * 4 + i : BM / 2 + ty * 4 + (i - 4);
+    const int r = (i < 4) ? ty * 4 + i : BM / 2 + ty * 4 + (i - 4); // r := tile row of acc[i][*]
     #pragma unroll
     for (int jb = 0; jb < 2; ++jb) {
-      const int c = jb * (BN / 2) + tx * 4;
+      const int c = jb * (BN / 2) + tx * 4; // c := first tile column of col band jb
       float4* cp = reinterpret_cast<float4*>(&C[((size_t)blockIdx.y * BM + r) * N + (size_t)blockIdx.x * BN + c]);
       float4 o = (beta != 0.f) ? *cp : make_float4(0, 0, 0, 0);
       o.x = alpha * acc[i][jb * 4 + 0] + beta * o.x;

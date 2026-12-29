@@ -73,7 +73,7 @@ __global__ void __launch_bounds__(C::NT)
   Tensor mB = make_tensor(make_gmem_ptr(B), make_shape(N, K), make_stride(Int<1>{}, N));
   Tensor mC = make_tensor(make_gmem_ptr(Cm), make_shape(M, N), make_stride(N, Int<1>{}));
   auto tiler = make_shape(typename C::BM{}, typename C::BN{}, typename C::BK{});
-  auto coord = make_coord(blockIdx.y, blockIdx.x, _);
+  auto coord = make_coord(blockIdx.y, blockIdx.x, _); // coord := (tile-row, tile-col, all k-tiles) of this block
   Tensor gA = local_tile(mA, tiler, coord, Step<_1, X, _1>{}); // (BM, BK, k_tiles)
   Tensor gB = local_tile(mB, tiler, coord, Step<X, _1, _1>{}); // (BN, BK, k_tiles)
   Tensor gC = local_tile(mC, tiler, coord, Step<_1, _1, X>{}); // (BM, BN)
@@ -86,32 +86,32 @@ __global__ void __launch_bounds__(C::NT)
 
   typename C::G2SCopyA g2s_a;
   typename C::G2SCopyB g2s_b;
-  auto ta = g2s_a.get_slice(threadIdx.x);
-  auto tb = g2s_b.get_slice(threadIdx.x);
-  Tensor tAgA = ta.partition_S(gA); // (CPY, CPY_M, CPY_K, k)
-  Tensor tAsA = ta.partition_D(sA); // (CPY, CPY_M, CPY_K, S)
-  Tensor tBgB = tb.partition_S(gB);
-  Tensor tBsB = tb.partition_D(sB);
+  auto ta = g2s_a.get_slice(threadIdx.x); // ta := this thread's share of the A global->shared copy
+  auto tb = g2s_b.get_slice(threadIdx.x); // tb := this thread's share of the B global->shared copy
+  Tensor tAgA = ta.partition_S(gA);       // (CPY, CPY_M, CPY_K, k)
+  Tensor tAsA = ta.partition_D(sA);       // (CPY, CPY_M, CPY_K, S)
+  Tensor tBgB = tb.partition_S(gB);       // (CPY, CPY_N, CPY_K, k)
+  Tensor tBsB = tb.partition_D(sB);       // (CPY, CPY_N, CPY_K, S)
 
   typename C::TiledMma mma;
-  auto thr = mma.get_slice(threadIdx.x);
+  auto thr = mma.get_slice(threadIdx.x);               // thr := this thread's share of the TiledMMA
   Tensor tCrA = thr.partition_fragment_A(sA(_, _, 0)); // (MMA, MMA_M, MMA_K) registers
-  Tensor tCrB = thr.partition_fragment_B(sB(_, _, 0));
-  Tensor tCgC = thr.partition_C(gC);
-  Tensor acc = thr.partition_fragment_C(gC);
+  Tensor tCrB = thr.partition_fragment_B(sB(_, _, 0)); // (MMA, MMA_N, MMA_K) registers
+  Tensor tCgC = thr.partition_C(gC);                   // tCgC := the C elements this thread writes (global)
+  Tensor acc = thr.partition_fragment_C(gC);           // acc := FP32 accumulators, same shape as tCgC
   clear(acc);
 
   auto s2r_a = make_tiled_copy_A(typename C::S2RA{}, mma);
   auto sa = s2r_a.get_slice(threadIdx.x);
   auto s2r_b = make_tiled_copy_B(typename C::S2RB{}, mma);
   auto sb = s2r_b.get_slice(threadIdx.x);
-  Tensor tXsA = sa.partition_S(sA);
-  Tensor tXrA = sa.retile_D(tCrA);
-  Tensor tXsB = sb.partition_S(sB);
-  Tensor tXrB = sb.retile_D(tCrB);
+  Tensor tXsA = sa.partition_S(sA); // tXsA := smem source of the ldmatrix copies for A
+  Tensor tXrA = sa.retile_D(tCrA);  // tXrA := tCrA viewed with the ldmatrix copy's layout
+  Tensor tXsB = sb.partition_S(sB); // tXsB := smem source of the ldmatrix.trans copies for B
+  Tensor tXrB = sb.retile_D(tCrB);  // tXrB := tCrB viewed with the ldmatrix copy's layout
 
   constexpr int S = C::STAGES;
-  const int k_tiles = size<3>(tAgA);
+  const int k_tiles = size<3>(tAgA); // k_tiles := number of K-tiles
   CUTE_UNROLL
   for (int s = 0; s < S - 1; ++s) {
     if (s < k_tiles) {
@@ -122,14 +122,14 @@ __global__ void __launch_bounds__(C::NT)
   }
   for (int kt = 0; kt < k_tiles; ++kt) {
     cute::cp_async_wait<S - 2>();
-    __syncthreads(); // tile kt visible to all warps; slot (kt-1)%S free for reuse
-    const int nx = kt + S - 1;
+    __syncthreads();           // tile kt visible to all warps; slot (kt-1)%S free for reuse
+    const int nx = kt + S - 1; // nx := K-tile to prefetch now
     if (nx < k_tiles) {
       copy(g2s_a, tAgA(_, _, _, nx), tAsA(_, _, _, nx % S));
       copy(g2s_b, tBgB(_, _, _, nx), tBsB(_, _, _, nx % S));
     }
     cute::cp_async_fence();
-    const int st = kt % S;
+    const int st = kt % S; // st := ring slot holding tile kt
     CUTE_UNROLL
     for (int kb = 0; kb < size<2>(tCrA); ++kb) { // BK / 16 k-steps
       copy(s2r_a, tXsA(_, _, kb, st), tXrA(_, _, kb));

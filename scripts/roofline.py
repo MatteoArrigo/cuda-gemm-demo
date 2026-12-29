@@ -4,18 +4,21 @@ x = arithmetic intensity = (2*M*N*K algorithmic FLOP) / (DRAM bytes read+written
 (2*M*N*K / ncu kernel duration). Ceilings = *measured* sustained FFMA / mma / DRAM peaks (scripts/peaks.cu)."""
 import json, sys, pandas as pd, numpy as np, matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
 ncu = pd.read_csv(sys.argv[1]); peaks = json.load(open(sys.argv[2]))
-size = {1: 2048, 2: 2048}; names = {}
+size = {1: 2048, 2: 2048}; names = {}  # size[id] := GEMM size profiled (default 4096)
 ncu["id"] = ncu.report.str.extract(r"k(\d+)\.ncu-rep")[0].astype(int)
+# bw := DRAM B/s, f32 / tc := FP32 / Tensor Core FLOP/s ceilings
 bw = peaks["dram_copy_GBps"] * 1e9; f32 = peaks["fp32_ffma_tflops"] * 1e12; tc = peaks["fp16_mma_f32acc_tflops"] * 1e12
 fig, ax = plt.subplots(figsize=(9, 6)); x = np.logspace(-1, 4, 200)
 ax.plot(x, np.minimum(x * bw, f32), "k-", label=f"FP32 roof: {peaks['fp32_ffma_tflops']:.1f} TFLOPS, {peaks['dram_copy_GBps']:.0f} GB/s")
 ax.plot(x, np.minimum(x * bw, tc), "k--", label=f"Tensor roof (FP16/FP32acc): {peaks['fp16_mma_f32acc_tflops']:.1f} TFLOPS")
+# TC_IDS := kernel ids that run on Tensor Cores
 TC_IDS = {9, 10, 11, 14, 15, 100, 101, 1031, 1032, 1101, 1104, 1105, 1401, 1404, 1405}
 rows = []
 for _, r in ncu.iterrows():
+    # n := size, flop := algorithmic FLOP, byt := DRAM bytes (ncu)
     n = size.get(r.id, 4096); flop = 2.0 * n ** 3; byt = r.dram_read_bytes + r.dram_write_bytes
-    ai = flop / byt; perf = flop / (r.duration_us * 1e-6)
-    peak = tc if r.id in TC_IDS else f32; ridge = peak / bw
+    ai = flop / byt; perf = flop / (r.duration_us * 1e-6)  # ai := arithmetic intensity, perf := FLOP/s
+    peak = tc if r.id in TC_IDS else f32; ridge = peak / bw  # ridge := AI where the roof turns flat
     roof = min(ai * bw, peak)
     side = "left of ridge (DRAM could limit)" if ai < ridge else "right of ridge (DRAM not the limit)"
     ax.scatter(ai, perf, s=45, marker="s" if r.id in TC_IDS else "o"); ax.annotate(str(r.id), (ai, perf), textcoords="offset points", xytext=(4, 4), fontsize=8)

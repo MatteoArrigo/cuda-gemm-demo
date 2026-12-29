@@ -21,20 +21,22 @@ template <int BM, int BN, int BK, int TM, int TN>
 __global__ void __launch_bounds__((BM / TM) * (BN / TN))
     k05_regblock2d(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ C, int M, int N, int K,
                    float alpha, float beta) {
-  constexpr int NT = (BM / TM) * (BN / TN);
+  constexpr int NT = (BM / TM) * (BN / TN); // NT := threads per block (one per TM x TN outputs)
+  // A_LOADS / B_LOADS := elements each thread copies per tile
   constexpr int A_LOADS = BM * BK / NT, B_LOADS = BK * BN / NT;
   static_assert(BM * BK % NT == 0 && BK * BN % NT == 0, "tile loads must divide evenly");
   __shared__ float As[BM][BK];
   __shared__ float Bs[BK][BN];
 
   const int tid = threadIdx.x;
+  // (ty, tx) := position of this thread's TM x TN patch in the tile
   const int tx = tid % (BN / TN), ty = tid / (BN / TN);
   const float* Ablk = A + (size_t)blockIdx.y * BM * K;
   const float* Bblk = B + (size_t)blockIdx.x * BN;
 
-  float acc[TM][TN] = {};
-  float ra[TM], rb[TN];
-  for (int t = 0; t < K; t += BK) {
+  float acc[TM][TN] = {};           // acc[i][j] := C[ty*TM + i][tx*TN + j] of the tile
+  float ra[TM], rb[TN];             // ra := column k of my A rows, rb := row k of my B cols (outer-product operands)
+  for (int t = 0; t < K; t += BK) { // t := first k of the current BK-wide k-slice
     #pragma unroll
     for (int i = 0; i < A_LOADS; ++i) {
       int idx = tid + i * NT;

@@ -13,10 +13,11 @@ import numpy as np, pandas as pd, matplotlib
 matplotlib.use("Agg"); import matplotlib.pyplot as plt
 
 peaks = json.load(open("results/peaks.json"))
-bw, tc = peaks["dram_copy_GBps"] * 1e9, peaks["fp16_mma_f32acc_tflops"] * 1e12
+bw, tc = peaks["dram_copy_GBps"] * 1e9, peaks["fp16_mma_f32acc_tflops"] * 1e12  # bw := DRAM B/s, tc := mma FLOP/s
 ncu = pd.read_csv("profiles/ncu_memory_bound.csv")
 
 
+# flops(rep) := (family, algorithmic FLOP) decoded from the report name
 def flops(rep):
     m = re.match(r"mb_dec_(\w+?)_b(\d+)_g(\d+)_(d64_)?(\d+)k", rep)
     if m:
@@ -35,8 +36,8 @@ rows = []
 for _, r in ncu.iterrows():
     fam, fl = flops(r.report)
     if fam is None: continue
-    byt = (r.dram_read_MB + r.dram_write_MB) * 1e6
-    ai, perf = fl / byt, fl / (r.duration_us * 1e-6)
+    byt = (r.dram_read_MB + r.dram_write_MB) * 1e6  # byt := DRAM bytes (ncu)
+    ai, perf = fl / byt, fl / (r.duration_us * 1e-6)  # ai := FLOP/B, perf := FLOP/s
     rows.append(dict(case=r.report[3:], family=fam, flop=fl, dram_bytes=byt, AI_flop_per_byte=ai, tflops=perf / 1e12,
                      pct_of_bw_roof=100 * perf / min(ai * bw, tc), achieved_gbps=r.achieved_gbps))
 pts = pd.DataFrame(rows)
@@ -62,12 +63,12 @@ for impl, col in (("cublas", "C3"), ("fp8", "C4"), ("w4", "C2")):
     ax.plot(ai, g.tflops, "-", marker=".", color=col, lw=0.8, label=f"{impl} M=1..16 (free-running sweep)")
 
 # MODEL: attainable TFLOPS vs batch M, and the crossover batch M*
-N, K, ridge = 11008, 4096, tc / bw
+N, K, ridge = 11008, 4096, tc / bw  # ridge := tensor ridge point (FLOP/B)
 print(f"\nMODEL (roofline): tensor ridge = {ridge:.0f} FLOP/B")
 for name, bw_b, col in (("FP16", 2.0, "C3"), ("FP8 per-channel", 1.0 + 4.0 / K, "C4"), ("W4 g128", 0.5 + 2.0 / 128, "C2")):
     M = np.arange(1, 4097)
-    I = 2.0 * M * N * K / (bw_b * N * K + 2.0 * M * K + 2.0 * M * N)
-    mstar = int(M[np.argmax(I >= ridge)]) if (I >= ridge).any() else None
+    I = 2.0 * M * N * K / (bw_b * N * K + 2.0 * M * K + 2.0 * M * N)  # I(M) := intensity of the layer at batch M
+    mstar = int(M[np.argmax(I >= ridge)]) if (I >= ridge).any() else None  # mstar := first M reaching the ridge
     print(f"  {name:16s} bytes/weight {bw_b:.4f}: I(M=1) = {I[0]:.2f}, I(M=16) = {I[15]:.1f} FLOP/B, crossover M* = {mstar}")
     ax.plot(I[:512], np.minimum(I[:512] * bw, tc) / 1e12, ":", color=col, lw=1)
     if mstar: ax.annotate(f"MODEL {name}: M*={mstar}", (ridge, tc / 1e12), textcoords="offset points",

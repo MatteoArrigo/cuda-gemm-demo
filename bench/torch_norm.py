@@ -13,6 +13,7 @@ import torch
 import torch.nn.functional as F
 
 
+# step := the eager reference: returns h, FP8 codes, per-token scales
 def step(x, r, g):
     h = x + r
     y = F.rms_norm(h, (h.shape[-1],), g, 1e-6)
@@ -39,7 +40,7 @@ def main():
         x = torch.rand(T, H, device=dev, dtype=torch.float16) * 2 - 1
         r = torch.rand(T, H, device=dev, dtype=torch.float16) * 2 - 1
         g = 1 + 0.5 * (torch.rand(H, device=dev, dtype=torch.float16) * 2 - 1)
-        min_bytes = 7.0 * T * H + 4 * T + 2 * H
+        min_bytes = 7.0 * T * H + 4 * T + 2 * H  # min_bytes := fused kernel's traffic (7H per token + scales + gamma)
         for name, fn in (("torch_eager", step), ("torch_compile", compiled)):
             if a.only and name != a.only: continue
             fn(x, r, g); torch.cuda.synchronize()

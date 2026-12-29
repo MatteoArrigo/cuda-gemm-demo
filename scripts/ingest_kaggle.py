@@ -13,13 +13,14 @@ Nothing is estimated here: the CSVs contain only what the logs say. Rows whose c
 """
 import csv, glob, os, re, shutil, sys, tarfile
 
-KV = re.compile(r"(\w+)=(\S+)")
+KV = re.compile(r"(\w+)=(\S+)")  # KV := matches the key=value pairs of a RESULT line
 
 
 def kv(line):
     return dict(KV.findall(line))
 
 
+# parse_ours := RESULT rows of our all-reduce benchmark log
 def parse_ours(path, source="ours"):
     rows = []
     for line in open(path, errors="replace"):
@@ -49,6 +50,7 @@ def parse_nccl_tests(path, dtype):
     return rows
 
 
+# parse_tp := RESULT rows of a tp_mlp log, each tagged with the run's CHECK result
 def parse_tp(path):
     rows, check = [], {}
     for line in open(path, errors="replace"):
@@ -80,7 +82,7 @@ def main():
     os.makedirs("results/kaggle", exist_ok=True)
     with tarfile.open(tgz) as t:
         names = t.getnames()
-        top = names[0].split("/")[0]
+        top = names[0].split("/")[0]  # top := results_kaggle_<stamp> directory of the tarball
         if not top.startswith("results_kaggle_") or any(n.startswith("/") or ".." in n.split("/") for n in names):
             sys.exit("unexpected tarball layout")
         t.extractall("results/kaggle", filter="data")
@@ -88,7 +90,7 @@ def main():
     print(f"extracted to {d}")
     print(open(os.path.join(d, "steps.tsv")).read())
 
-    ar = []
+    ar = []  # ar := all-reduce rows (ours, pinned-protocol runs, nccl-tests)
     for p in sorted(glob.glob(f"{d}/allreduce_n*.log")): ar += parse_ours(p)
     for p in sorted(glob.glob(f"{d}/allreduce_proto_*_n*.log")):          # NCCL_PROTO pinned: source ours_proto_<P>
         ar += parse_ours(p, "ours_proto_" + re.search(r"allreduce_proto_(\w+?)_n\d+", p).group(1))
@@ -98,7 +100,7 @@ def main():
     write_csv("results/kaggle_allreduce.csv", ar,
               ["source", "dtype", "ngpus", "bytes", "time_us", "algbw_GBps", "busbw_GBps", "status"])
 
-    tp = []
+    tp = []  # tp := TP MLP rows
     for p in sorted(glob.glob(f"{d}/tp_mlp_n*.log")): tp += parse_tp(p)
     write_csv("results/kaggle_tp_mlp.csv", tp)
 
@@ -118,6 +120,7 @@ def main():
     print("  wrote results/kaggle_env.txt")
     for p in glob.glob(f"{d}/timeline_*.csv") + glob.glob(f"{d}/*.nsys-rep") + glob.glob(f"{d}/*cuda_gpu_trace*.csv"):
         shutil.copy(p, "results/kaggle/")
+    # bad := rows whose correctness check failed
     bad = [r for r in ar if r["status"].startswith("FAIL")] + [r for r in tp if r["check_status"] == "FAIL"]
     if bad: print(f"!! {len(bad)} rows with a failed check: do not report them")
     print("next: python3 scripts/plot_multigpu.py && python3 scripts/alpha_beta_model.py")

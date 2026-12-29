@@ -19,8 +19,10 @@ def num(x):
     except Exception: return None
 
 
+# kernels(rep) := one dict of metrics per kernel inside the report
 def kernels(rep):
     out = subprocess.run([NCU, "-i", rep, "--page", "raw", "--csv"], capture_output=True, text=True).stdout
+    # i := header line of the raw CSV
     lines = out.splitlines(); i = next((k for k, l in enumerate(lines) if l.startswith('"ID"')), None)
     if i is None: return []
     rd = list(csv.reader(io.StringIO("\n".join(lines[i:]))))
@@ -28,6 +30,7 @@ def kernels(rep):
     res = []
     for vals in rd[2:]:
         d = dict(zip(hdr, vals)); u = dict(zip(hdr, units))
+        # g(k) := metric k as a float (0 if missing), unit-scaled if asked
         g = lambda k, scale=False: (num(d[k]) * (SCALE.get(u[k], 1) if scale else 1)) if k in d and num(d[k]) is not None else 0.0
         res.append(dict(
             name=d.get("Kernel Name", "")[:50], us=g("gpu__time_duration.sum", True),
@@ -47,8 +50,9 @@ rows = []
 for rep in sys.argv[1:]:
     ks = kernels(rep)
     if not ks: continue
+    # us := summed duration, w(f) := duration-weighted mean of metric f
     us = sum(k["us"] for k in ks); w = lambda f: sum(k[f] * k["us"] for k in ks) / us
-    main = max(ks, key=lambda k: k["us"])
+    main = max(ks, key=lambda k: k["us"])  # main := longest kernel of the report
     rows.append(dict(
         report=os.path.basename(rep).replace(".ncu-rep", ""), kernels=" + ".join(k["name"].split("(")[0] for k in ks),
         n_kernels=len(ks), duration_us=f"{us:.2f}", dram_read_MB=f"{sum(k['rd'] for k in ks) / 1e6:.2f}",

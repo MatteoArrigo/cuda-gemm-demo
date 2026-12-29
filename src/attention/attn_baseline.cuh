@@ -10,11 +10,11 @@
 // One block per row. 3 passes over the row (max, sum, write) -- the row stays in L1/L2 so the kernel is
 // close to a pure read+write of S, i.e. a fair, not a strawman, baseline. Requires Skv % 2 == 0.
 __global__ void softmax_rows_kernel(__half* __restrict__ P, int rows_per_head, int Skv, float scale, bool causal) {
-  const size_t row = blockIdx.x; // global row over (head, query)
-  const int qi = (int)(row % rows_per_head);
-  __half2* r2 = reinterpret_cast<__half2*>(P + row * Skv);
+  const size_t row = blockIdx.x;                                 // global row over (head, query)
+  const int qi = (int)(row % rows_per_head);                     // qi := query index inside the head (causal limit)
+  __half2* r2 = reinterpret_cast<__half2*>(P + row * Skv);       // r2 := this row of scores, viewed as half2 pairs
   const int n2 = Skv / 2, lim = causal ? min(qi + 1, Skv) : Skv; // valid keys: j < lim
-  float m = -INFINITY;
+  float m = -INFINITY; // m := running max of the scaled valid scores (this thread, then the whole block)
   for (int i = threadIdx.x; i < n2; i += blockDim.x) {
     float2 v = __half22float2(r2[i]);
     if (2 * i < lim) m = fmaxf(m, v.x * scale);
@@ -50,13 +50,13 @@ __global__ void softmax_rows_kernel(__half* __restrict__ P, int rows_per_head, i
     return x;
   };
   m = bmax(m);
-  float sum = 0.f;
+  float sum = 0.f; // sum := sum of exp(x - m) over valid keys
   for (int i = threadIdx.x; i < n2; i += blockDim.x) {
     float2 v = __half22float2(r2[i]);
     if (2 * i < lim) sum += __expf(v.x * scale - m);
     if (2 * i + 1 < lim) sum += __expf(v.y * scale - m);
   }
-  const float inv = 1.f / bsum(sum);
+  const float inv = 1.f / bsum(sum); // inv := 1 / softmax denominator
   for (int i = threadIdx.x; i < n2; i += blockDim.x) {
     float2 v = __half22float2(r2[i]);
     float a = (2 * i < lim) ? __expf(v.x * scale - m) * inv : 0.f;
@@ -86,7 +86,7 @@ struct PtrArrays {
   int cap = 0;
 };
 inline PtrArrays& ptr_arrays(int n, int slot) {
-  static PtrArrays pa[2];
+  static PtrArrays pa[2]; // pa[slot] := device pointer arrays, one per GEMM (0 = QK^T, 1 = PV)
   PtrArrays& p = pa[slot];
   if (p.cap < n) {
     if (p.a) {
@@ -126,7 +126,7 @@ inline void attention_unfused(cublasHandle_t cb, const AttnParams& p, int D, boo
   const int S = p.S;
   const bool contiguous = p.qs_s == D && p.ks_s == D && p.vs_s == D && p.os_s == D; // [B,H,S,D]: non-overlapping heads
   for (int b = 0; b < p.B; ++b) {
-    const __half* Q = p.q + b * p.qs_b;
+    const __half* Q = p.q + b * p.qs_b; // Q, K, V, O := batch element b
     const __half* K = p.k + b * p.ks_b;
     const __half* V = p.v + b * p.vs_b;
     __half* O = p.o + b * p.os_b;

@@ -86,22 +86,24 @@ template <int D, int G, int STAGES> __global__ void __launch_bounds__(128) paged
   static_assert(STAGES >= 2, "ring needs at least 2 stages");
   static_assert(4 * G * D * 4 <= STAGES * 2 * T::kTileHalves * 2, "merge buffer must fit in the ring");
   __shared__ __align__(16) __half ring[STAGES][2][T::kTileHalves]; // [stage][K|V][TT*D]
-  __shared__ float red_ml[4][G][2];
+  __shared__ float red_ml[4][G][2]; // red_ml[w][j] := (m, l) of warp w for head j, cross-warp merge
 
+  // kvh := kv-head, b := sequence, split := token range id
   const int kvh = blockIdx.x, b = blockIdx.y, split = blockIdx.z;
-  const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
-  const int cl = lane % LPT;               // which 16-byte chunk of the row this lane owns
-  const int grp = warp * GPW + lane / LPT; // lane group id within the CTA
+  const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5; // lane := lane id, warp := warp id
+  const int cl = lane % LPT;                                     // which 16-byte chunk of the row this lane owns
+  const int grp = warp * GPW + lane / LPT;                       // lane group id within the CTA
 
-  const int len = p.seq_lens[b];
-  const int t0 = split * p.tokens_per_split;
+  const int len = p.seq_lens[b];             // len := tokens in sequence b
+  const int t0 = split * p.tokens_per_split; // [t0, t1) := token range of this CTA
   const int t1 = min(len, t0 + p.tokens_per_split);
-  const int ntiles = t1 > t0 ? cdiv(t1 - t0, TT) : 0;
-  const int* bt = p.block_table + (size_t)b * p.max_pages;
+  const int ntiles = t1 > t0 ? cdiv(t1 - t0, TT) : 0;      // ntiles := TT-token tiles in [t0, t1)
+  const int* bt = p.block_table + (size_t)b * p.max_pages; // bt[i] := page id of the i-th page of sequence b
+  // page_stride := halves per page, head_off := offset of kv-head kvh inside a page
   const size_t page_stride = (size_t)p.Hkv * p.page_size * D, head_off = (size_t)kvh * p.page_size * D;
 
   // q for the G heads of this group, this lane's 8 elements, pre-scaled so scores come out in log2 units.
-  float q[G][8];
+  float q[G][8]; // q[j][e] := q[head kvh*G + j][8*cl + e] * scale_log2
   #pragma unroll
   for (int j = 0; j < G; ++j) {
     const uint4 u = *reinterpret_cast<const uint4*>(p.q + ((size_t)b * p.Hq + kvh * G + j) * D + cl * 8);
@@ -112,19 +114,20 @@ template <int D, int G, int STAGES> __global__ void __launch_bounds__(128) paged
 
   // Issue the cp.asyncs of tile `it` into ring stage `st`: 2 K chunks + 2 V chunks per thread.
   auto load_tile = [&](int it, int st) {
-    const int tb = t0 + it * TT;
+    const int tb = t0 + it * TT; // tb := first token of tile `it`
     #pragma unroll
     for (int r = 0; r < T::kChunks / 128; ++r) {
+      // c := chunk id, row := token in tile, col := 16 B chunk in row, t := global token
       const int c = tid + r * 128, row = c / LPT, col = c % LPT, t = tb + row;
-      const bool valid = t < t1;
-      size_t off = 0;
+      const bool valid = t < t1; // valid := token exists (else zero-fill)
+      size_t off = 0;            // off := element offset of the chunk in the K / V pool
       if (valid) off = (size_t)bt[t / p.page_size] * page_stride + head_off + (size_t)(t % p.page_size) * D + col * 8;
       cp_async16_zfill(&ring[st][0][row * D + col * 8], p.k_pool + off, valid);
       cp_async16_zfill(&ring[st][1][row * D + col * 8], p.v_pool + off, valid);
     }
   };
 
-  float m[G], l[G], acc[G][8];
+  float m[G], l[G], acc[G][8]; // per lane group and head j: running max, running sum, unnormalised o[8*cl .. +7]
   #pragma unroll
   for (int j = 0; j < G; ++j) {
     m[j] = -INFINITY;
@@ -147,19 +150,19 @@ template <int D, int G, int STAGES> __global__ void __launch_bounds__(128) paged
       if (nx < ntiles) load_tile(nx, nx % STAGES);
       cp_async_commit();
     }
-    const int st = it % STAGES, tb = t0 + it * TT;
+    const int st = it % STAGES, tb = t0 + it * TT; // st := ring stage of tile `it`, tb := its first token
 
-    float sc[2][G];
-    float v[2][8];
+    float sc[2][G]; // sc[s][j] := score of my s-th token for head j (log2 units, -inf if past t1)
+    float v[2][8];  // v[s] := my 8 V elements of my s-th token
     #pragma unroll
     for (int s = 0; s < 2; ++s) {
-      const int row = s * NGRP + grp;
-      float kf[8];
+      const int row = s * NGRP + grp; // row := token of this lane group in the tile (2 per tile)
+      float kf[8];                    // kf := my 8 K elements of that token
       unpack8(*reinterpret_cast<const uint4*>(&ring[st][0][row * D + cl * 8]), kf);
       unpack8(*reinterpret_cast<const uint4*>(&ring[st][1][row * D + cl * 8]), v[s]);
       #pragma unroll
       for (int j = 0; j < G; ++j) {
-        float d = 0.f;
+        float d = 0.f; // d := partial dot product q[j] . k over my 8 elements, then over the whole row
         #pragma unroll
         for (int e = 0; e < 8; ++e) d = fmaf(q[j][e], kf[e], d);
         #pragma unroll
@@ -169,8 +172,9 @@ template <int D, int G, int STAGES> __global__ void __launch_bounds__(128) paged
     }
     #pragma unroll
     for (int j = 0; j < G; ++j) {
-      const float mn = fmaxf(m[j], fmaxf(sc[0][j], sc[1][j]));
-      if (mn == -INFINITY) continue; // nothing valid seen yet by this group
+      const float mn = fmaxf(m[j], fmaxf(sc[0][j], sc[1][j])); // mn := new running max
+      if (mn == -INFINITY) continue;                           // nothing valid seen yet by this group
+      // alpha := rescale of old l/acc, p0/p1 := softmax weights of the 2 tokens
       const float alpha = ex2f(m[j] - mn), p0 = ex2f(sc[0][j] - mn), p1 = ex2f(sc[1][j] - mn);
       m[j] = mn;
       l[j] = l[j] * alpha + p0 + p1;
@@ -184,11 +188,11 @@ template <int D, int G, int STAGES> __global__ void __launch_bounds__(128) paged
   // ---- merge the GPW lane groups of each warp (lanes with the same chunk index cl) ----
   #pragma unroll
   for (int j = 0; j < G; ++j) {
-    float M = m[j];
+    float M = m[j]; // M := max over the GPW lane groups of this warp
     #pragma unroll
     for (int o = LPT; o < 32; o <<= 1) M = fmaxf(M, __shfl_xor_sync(0xffffffffu, M, o));
-    const float sf = (m[j] == -INFINITY) ? 0.f : ex2f(m[j] - M);
-    float ls = l[j] * sf;
+    const float sf = (m[j] == -INFINITY) ? 0.f : ex2f(m[j] - M); // sf := rescale of this group to max M
+    float ls = l[j] * sf;                                        // ls := warp-level sum of l
     #pragma unroll
     for (int o = LPT; o < 32; o <<= 1) ls += __shfl_xor_sync(0xffffffffu, ls, o);
     #pragma unroll
@@ -205,7 +209,7 @@ template <int D, int G, int STAGES> __global__ void __launch_bounds__(128) paged
   if (lane < LPT) {
     #pragma unroll
     for (int j = 0; j < G; ++j) {
-      float* dst = red_acc + ((size_t)warp * G + j) * D + cl * 8;
+      float* dst = red_acc + ((size_t)warp * G + j) * D + cl * 8; // dst := red_acc[warp][j][8*cl]
       *reinterpret_cast<float4*>(dst) = make_float4(acc[j][0], acc[j][1], acc[j][2], acc[j][3]);
       *reinterpret_cast<float4*>(dst + 4) = make_float4(acc[j][4], acc[j][5], acc[j][6], acc[j][7]);
       if (lane == 0) {
@@ -218,7 +222,7 @@ template <int D, int G, int STAGES> __global__ void __launch_bounds__(128) paged
 
   // ---- merge the 4 warps and write either the final output (v1) or this split's partial (v2) ----
   for (int idx = tid; idx < G * D; idx += 128) {
-    const int j = idx / D, d = idx % D, hq = kvh * G + j;
+    const int j = idx / D, d = idx % D, hq = kvh * G + j; // j := head in group, d := output element, hq := query head
     float M = -INFINITY;
     #pragma unroll
     for (int w = 0; w < 4; ++w) M = fmaxf(M, red_ml[w][j][0]);
@@ -230,11 +234,11 @@ template <int D, int G, int STAGES> __global__ void __launch_bounds__(128) paged
       L += red_ml[w][j][1] * sf;
       A += red_acc[((size_t)w * G + j) * D + d] * sf;
     }
-    const size_t row = (size_t)b * p.Hq + hq;
+    const size_t row = (size_t)b * p.Hq + hq; // row := (b, hq) row of o / of the partials
     if (p.num_splits == 1) {
       p.o[row * D + d] = __float2half(L > 0.f ? A / L : 0.f);
     } else {
-      const size_t pr = row * p.num_splits + split;
+      const size_t pr = row * p.num_splits + split; // pr := partial slot of (b, hq, split)
       p.part_acc[pr * D + d] = A;
       if (d == 0) {
         p.part_ml[pr * 2] = M;
@@ -247,12 +251,12 @@ template <int D, int G, int STAGES> __global__ void __launch_bounds__(128) paged
 // Log-sum-exp combine of the split partials: o = sum_s 2^(m_s - M) acc_s / sum_s 2^(m_s - M) l_s.
 // One CTA per (head, batch), one thread per output element.
 template <int D> __global__ void __launch_bounds__(D) decode_combine_kernel(const DecodeParams p) {
-  const int hq = blockIdx.x, b = blockIdx.y, d = threadIdx.x, S = p.num_splits;
+  const int hq = blockIdx.x, b = blockIdx.y, d = threadIdx.x, S = p.num_splits; // S := number of splits to merge
   const size_t row = (size_t)b * p.Hq + hq;
-  const float* ml = p.part_ml + row * S * 2;
-  float M = -INFINITY;
-  for (int s = 0; s < S; ++s) M = fmaxf(M, ml[2 * s]);
-  float L = 0.f, A = 0.f;
+  const float* ml = p.part_ml + row * S * 2;           // ml[2s], ml[2s+1] := (m, l) of split s
+  float M = -INFINITY;                                 // M := max over the 4 warps
+  for (int s = 0; s < S; ++s) M = fmaxf(M, ml[2 * s]); // M := max over splits
+  float L = 0.f, A = 0.f;                              // L := merged denominator, A := merged numerator of o[d]
   for (int s = 0; s < S; ++s) {
     const float ms = ml[2 * s];
     if (ms == -INFINITY) continue; // empty split (beyond this sequence's length)
@@ -283,19 +287,21 @@ template <int D> __global__ void __launch_bounds__(D) decode_combine_kernel(cons
 template <int D> struct DecodeTcTile {
   static constexpr int TT = 64; // tokens per tile, 16 per warp
   static constexpr int STAGES = D == 128 ? 2 : 3;
-  static constexpr int CPR = D / 8; // 16-byte chunks per row
-  static constexpr size_t kSmem = (size_t)STAGES * 2 * TT * D * sizeof(__half);
+  static constexpr int CPR = D / 8;                                             // 16-byte chunks per row
+  static constexpr size_t kSmem = (size_t)STAGES * 2 * TT * D * sizeof(__half); // kSmem := K + V ring bytes
 };
 __device__ __forceinline__ int swz(int row, int chunk) { return chunk ^ (row & 7); }
 
 template <int D, int G> __global__ void __launch_bounds__(128) paged_decode_tc_kernel(const DecodeParams p) {
   using T = DecodeTcTile<D>;
+  // KT := k16 steps over D, NT := n8 tiles of O
   constexpr int TT = T::TT, STAGES = T::STAGES, CPR = T::CPR, KT = D / 16, NT = D / 8;
   static_assert(G <= 16, "G heads must fit the 16 MMA rows");
   extern __shared__ __align__(16) __half smem[]; // [STAGES][K|V][TT][D], swizzled 16-byte chunks
-  __shared__ float red_ml[4][16][2];
+  __shared__ float red_ml[4][16][2];             // red_ml[w][row] := (m, l) of warp w for MMA row (= head) row
 
   const int kvh = blockIdx.x, b = blockIdx.y, split = blockIdx.z;
+  // g := accumulator row (and g+8), t4 := accumulator column pair 2*t4, 2*t4+1
   const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5, g = lane >> 2, t4 = lane & 3;
   const int len = p.seq_lens[b];
   const int t0 = split * p.tokens_per_split;
@@ -303,14 +309,14 @@ template <int D, int G> __global__ void __launch_bounds__(128) paged_decode_tc_k
   const int ntiles = t1 > t0 ? cdiv(t1 - t0, TT) : 0;
   const int* bt = p.block_table + (size_t)b * p.max_pages;
   const size_t page_stride = (size_t)p.Hkv * p.page_size * D, head_off = (size_t)kvh * p.page_size * D;
-  auto kbuf = [&](int st) { return smem + (size_t)st * 2 * TT * D; };
-  auto vbuf = [&](int st) { return smem + (size_t)st * 2 * TT * D + TT * D; };
+  auto kbuf = [&](int st) { return smem + (size_t)st * 2 * TT * D; };          // kbuf(st) := K tile of stage st
+  auto vbuf = [&](int st) { return smem + (size_t)st * 2 * TT * D + TT * D; }; // vbuf(st) := V tile of stage st
 
   // Q -> A fragments (unscaled FP16: scaling here would add a second rounding; scores are scaled in FP32 instead).
   // a0: (row g, k 2t..2t+1), a1: row g+8, a2: k+8, a3: row g+8, k+8. Rows >= G are zero padding.
-  uint32_t qa[KT][4];
+  uint32_t qa[KT][4]; // qa[kk] := A fragment of Q for k16 step kk
   {
-    const __half* qb = p.q + ((size_t)b * p.Hq + kvh * G) * D;
+    const __half* qb = p.q + ((size_t)b * p.Hq + kvh * G) * D; // qb := q of the first head of this group
     auto ld = [&](int row, int col) -> uint32_t {
       return row < G ? *reinterpret_cast<const uint32_t*>(qb + (size_t)row * D + col) : 0u;
     };
@@ -329,17 +335,18 @@ template <int D, int G> __global__ void __launch_bounds__(128) paged_decode_tc_k
     __half* vd = vbuf(st);
     #pragma unroll
     for (int r = 0; r < TT * CPR / 128; ++r) {
+      // c := chunk id, row := token in tile, col := 16 B chunk in row, t := global token
       const int c = tid + r * 128, row = c / CPR, col = c % CPR, t = tb + row;
       const bool valid = t < t1;
       size_t off = 0;
       if (valid) off = (size_t)bt[t / p.page_size] * page_stride + head_off + (size_t)(t % p.page_size) * D + col * 8;
-      const int dst = row * D + swz(row, col) * 8;
+      const int dst = row * D + swz(row, col) * 8; // dst := swizzled smem offset (halves)
       cp_async16_zfill(kd + dst, p.k_pool + off, valid);
       cp_async16_zfill(vd + dst, p.v_pool + off, valid);
     }
   };
 
-  float o[NT][4];
+  float o[NT][4]; // o[n][0..3] := unnormalised O, n8 tile n of D, rows g / g+8
   #pragma unroll
   for (int n = 0; n < NT; ++n) o[n][0] = o[n][1] = o[n][2] = o[n][3] = 0.f;
   float m0 = -INFINITY, m1 = -INFINITY, l0 = 0.f, l1 = 0.f; // rows g and g+8 (per-thread partial sums)
@@ -361,14 +368,15 @@ template <int D, int G> __global__ void __launch_bounds__(128) paged_decode_tc_k
     const int st = it % STAGES;
     const __half* ks = kbuf(st) + (size_t)warp * 16 * D; // this warp's 16 token rows
     const __half* vs = vbuf(st) + (size_t)warp * 16 * D;
-    const int rbase = warp * 16; // row index inside the tile (swizzle key)
-    const int tok0 = t0 + it * TT + rbase;
-    if (tok0 >= t1) continue; // whole warp slice past the end (no barrier below)
+    const int rbase = warp * 16;           // row index inside the tile (swizzle key)
+    const int tok0 = t0 + it * TT + rbase; // tok0 := global token of this warp's first row
+    if (tok0 >= t1) continue;              // whole warp slice past the end (no barrier below)
 
     // ---- S = Q K^T : two n8 tiles (tokens 0-7, 8-15) ----
-    float s[2][4] = {};
+    float s[2][4] = {}; // s[n] := scores of tokens 8n..8n+7 of this warp's slice
     #pragma unroll
     for (int kk = 0; kk < KT; ++kk) {
+      // q := ldmatrix matrix, row := token row, chunk := d chunk this lane addresses
       const int q = lane >> 3, row = 8 * (q >> 1) + (lane & 7), chunk = 2 * kk + (q & 1);
       uint32_t r0, r1, r2, r3;
       ldmatrix_x4(r0, r1, r2, r3, ks + row * D + swz(rbase + row, chunk) * 8);
@@ -382,7 +390,7 @@ template <int D, int G> __global__ void __launch_bounds__(128) paged_decode_tc_k
       #pragma unroll
       for (int e = 0; e < 4; ++e)
         s[n][e] = (tok0 + n * 8 + 2 * t4 + (e & 1) >= t1) ? -INFINITY : s[n][e] * p.scale_log2;
-    float mx0 = fmaxf(fmaxf(s[0][0], s[0][1]), fmaxf(s[1][0], s[1][1]));
+    float mx0 = fmaxf(fmaxf(s[0][0], s[0][1]), fmaxf(s[1][0], s[1][1])); // mx0 / mx1 := tile max of row g / g+8
     float mx1 = fmaxf(fmaxf(s[0][2], s[0][3]), fmaxf(s[1][2], s[1][3]));
     #pragma unroll
     for (int o2 = 1; o2 < 4; o2 <<= 1) {
@@ -390,10 +398,10 @@ template <int D, int G> __global__ void __launch_bounds__(128) paged_decode_tc_k
       mx1 = fmaxf(mx1, __shfl_xor_sync(0xffffffffu, mx1, o2));
     }
     const float mn0 = fmaxf(m0, mx0), mn1 = fmaxf(m1, mx1); // finite: tok0 < t1, so >= 1 valid token
-    const float al0 = ex2f(m0 - mn0), al1 = ex2f(m1 - mn1);
+    const float al0 = ex2f(m0 - mn0), al1 = ex2f(m1 - mn1); // al0 / al1 := rescale of old O and l
     m0 = mn0;
     m1 = mn1;
-    float pr[2][4];
+    float pr[2][4]; // pr := P = 2^(s - m), same layout as s
     #pragma unroll
     for (int n = 0; n < 2; ++n) {
       pr[n][0] = ex2f(s[n][0] - mn0);
@@ -415,6 +423,7 @@ template <int D, int G> __global__ void __launch_bounds__(128) paged_decode_tc_k
                             pack_h2(pr[1][2], pr[1][3])};
     #pragma unroll
     for (int dd = 0; dd < D / 16; ++dd) {
+      // q := ldmatrix matrix, row := token row, chunk := d chunk this lane addresses
       const int q = lane >> 3, row = 8 * (q & 1) + (lane & 7), chunk = 2 * dd + (q >> 1);
       uint32_t r0, r1, r2, r3;
       ldmatrix_x4_trans(r0, r1, r2, r3, vs + row * D + swz(rbase + row, chunk) * 8);
@@ -454,7 +463,7 @@ template <int D, int G> __global__ void __launch_bounds__(128) paged_decode_tc_k
   }
   __syncthreads();
   for (int idx = tid; idx < G * D; idx += 128) {
-    const int j = idx / D, d = idx % D, hq = kvh * G + j;
+    const int j = idx / D, d = idx % D, hq = kvh * G + j; // j := head in group, d := output element, hq := query head
     float M = -INFINITY;
     #pragma unroll
     for (int w = 0; w < 4; ++w) M = fmaxf(M, red_ml[w][j][0]);
@@ -470,7 +479,7 @@ template <int D, int G> __global__ void __launch_bounds__(128) paged_decode_tc_k
     if (p.num_splits == 1) {
       p.o[row * D + d] = __float2half(L > 0.f ? A / L : 0.f);
     } else {
-      const size_t pr2 = row * p.num_splits + split;
+      const size_t pr2 = row * p.num_splits + split; // pr2 := partial slot of (b, hq, split)
       p.part_acc[pr2 * D + d] = A;
       if (d == 0) {
         p.part_ml[pr2 * 2] = M;
@@ -513,13 +522,13 @@ template <int D, int G> inline int decode_ctas_per_sm(bool tc) {
 // fewer than kMinSplitTokens tokens, so the partial write + combine stay negligible next to the K/V stream.
 constexpr int kMinSplitTokens = 256;
 inline int decode_auto_splits(int B, int Hkv, int max_len, int num_sms, int ctas_per_sm) {
-  const int base = B * Hkv, wave = num_sms * ctas_per_sm;
-  const int smax = std::max(1, std::min(128, cdiv(max_len, kMinSplitTokens)));
-  auto eff = [&](int s) {
+  const int base = B * Hkv, wave = num_sms * ctas_per_sm; // base := CTAs per split, wave := resident CTA slots
+  const int smax = std::max(1, std::min(128, cdiv(max_len, kMinSplitTokens))); // smax := largest split count tried
+  auto eff = [&](int s) { // eff(s) := wave efficiency with s splits
     const double n = (double)base * s;
     return n / (std::ceil(n / wave) * wave);
   };
-  double best = 0;
+  double best = 0; // best := best efficiency over all s
   for (int s = 1; s <= smax; ++s) best = std::max(best, eff(s));
   for (int s = 1; s <= smax; ++s)
     if (eff(s) >= 0.85 * best) return s;
@@ -527,14 +536,14 @@ inline int decode_auto_splits(int B, int Hkv, int max_len, int num_sms, int ctas
 }
 // Fill num_splits / tokens_per_split for a requested split count (rounded so every split is a whole number of tiles).
 inline void decode_set_splits(DecodeParams& p, int D, bool tc, int max_len, int splits) {
-  const int TT = decode_tile_tokens(D, tc);
+  const int TT = decode_tile_tokens(D, tc); // TT := tokens per tile of the chosen kernel
   p.tokens_per_split = cdiv(cdiv(std::max(max_len, 1), splits), TT) * TT;
   p.num_splits = std::max(1, cdiv(std::max(max_len, 1), p.tokens_per_split));
 }
 inline size_t decode_workspace_floats(int B, int Hq, int splits, int D) { return (size_t)B * Hq * splits * (D + 2); }
 
 template <int D, int G, bool TC> inline void launch_paged_decode_t(const DecodeParams& p, cudaStream_t s) {
-  dim3 grid(p.Hkv, p.B, p.num_splits);
+  dim3 grid(p.Hkv, p.B, p.num_splits); // grid := (kv-heads, sequences, splits)
   if constexpr (TC) {
     constexpr size_t smem = DecodeTcTile<D>::kSmem;
     static const bool ok = tc_smem_opt_in<D, G>();
@@ -548,7 +557,7 @@ template <int D, int G, bool TC> inline void launch_paged_decode_t(const DecodeP
 
 // tc = false: CUDA-core kernel (v1 when num_splits == 1, v2 otherwise); tc = true: Tensor Core kernel (v3).
 inline void launch_paged_decode(const DecodeParams& p, int D, bool tc = false, cudaStream_t s = 0) {
-  const int G = p.Hq / p.Hkv;
+  const int G = p.Hq / p.Hkv; // G := query heads per kv-head (GQA group size)
 #define PD_CASE(DD)                                                                                                    \
   switch (G) {                                                                                                         \
     case 1: tc ? launch_paged_decode_t<DD, 1, true>(p, s) : launch_paged_decode_t<DD, 1, false>(p, s); break;          \

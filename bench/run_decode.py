@@ -32,6 +32,7 @@ class ClockSampler(threading.Thread):
     def close(self): self.proc.terminate()
 
 
+# parse(out) := every RESULT line of a run, as dicts
 def parse(out):
     res = []
     for m in re.finditer(r"RESULT (.*)", out):
@@ -39,6 +40,7 @@ def parse(out):
     return res
 
 
+# run_decode := one ./decode run for config c = (B, Hq, Hkv, D, ctx, page)
 def run_decode(exe, impl, c, reps, check=False):
     B, Hq, Hkv, D, ctx, page = c
     cmd = [exe, "--impl", impl, "--b", str(B), "--hq", str(Hq), "--hkv", str(Hkv), "--d", str(D), "--ctx", str(ctx),
@@ -59,7 +61,7 @@ def main():
     a = ap.parse_args()
 
     Hq = 32
-    cfgs = []
+    cfgs = []  # cfgs := list of (B, Hq, Hkv, D, ctx, page)
     ctxs = [512, 1024, 2048, 4096, 8192, 16384, 32768]
     for B in (1, 8, 32):                                  # main grid: D=128, all GQA ratios, page 16
         for G in (1, 4, 8):
@@ -68,6 +70,7 @@ def main():
     for ctx in ctxs: cfgs.append((8, Hq, Hq // 4, 64, ctx, 16))        # D=64 slice
     for page in (32, 64): cfgs.append((8, Hq, 8, 128, 8192, page))     # page-size slice (page 16 is in the grid)
     if a.quick: cfgs = [(1, Hq, 8, 128, 4096, 16), (8, Hq, 4, 64, 1024, 32)]
+    # peak := measured DRAM copy bandwidth (GB/s)
     peaks = json.load(open("results/peaks.json")); peak = peaks["dram_copy_GBps"]
 
     gpu = subprocess.run("nvidia-smi --query-gpu=name --format=csv,noheader", shell=True, capture_output=True, text=True).stdout.strip()
@@ -75,7 +78,7 @@ def main():
     sampler = ClockSampler(); sampler.start()
 
     # 1. correctness gate (ragged lengths, FP64 CPU reference)
-    ok = {}
+    ok = {}  # ok[(impl, c)] := check status, ok[(impl, c, 'err')] := its error
     for c in cfgs:
         for impl in ("v1", "v2", "v3"):
             r = run_decode(a.exe, impl, c, 1, check=True)
@@ -84,7 +87,7 @@ def main():
     print("checks:", sum(v == "PASS" for k, v in ok.items() if len(k) == 2), "PASS of", len(cfgs) * 3, flush=True)
 
     # 2. interleaved timed rounds
-    acc = {}
+    acc = {}  # acc[(impl, c)] := timings + clocks over rounds
     def add(impl, c, r, clk):
         if r.get("status") not in ("PASS", "NOCHECK"): return
         e = acc.setdefault((impl, c), {"ms": [], "sm": [], "mem": [], "pw": [], "extra": r})
@@ -98,6 +101,7 @@ def main():
                     print(f"[r{rnd}] {impl} {c} {r['status']}", flush=True); continue
                 print(f"[r{rnd}] {impl} B={c[0]} G={c[1]//c[2]} D={c[3]} ctx={c[4]} page={c[5]} splits={r['splits']} {r['gbps']} GB/s", flush=True)
         if a.torch_python:
+            # spec := all configs for the torch script, 'B,Hq,Hkv,D,ctx,page;...'
             spec = ";".join(",".join(str(x) for x in c) for c in cfgs)
             sampler.take()
             out = subprocess.run([a.torch_python, "bench/torch_decode.py", "--configs", spec, "--reps", str(a.reps)],

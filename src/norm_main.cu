@@ -66,7 +66,7 @@ int main(int argc, char** argv) {
     fprintf(stderr, "need H %% 8 == 0, H <= 16384\n");
     return 2;
   }
-  const size_t n = (size_t)T * H;
+  const size_t n = (size_t)T * H; // n := elements per [T, H] tensor
 
   std::vector<float> hx(n), hr(n), hg(H);
   fill_random(hx, 31);
@@ -79,9 +79,9 @@ int main(int argc, char** argv) {
     r16[i] = __float2half(hr[i]);
   }
   for (int i = 0; i < H; ++i) g16[i] = __float2half(hg[i]);
-  __half *dx, *dr, *dg, *dh, *dyt = nullptr;
+  __half *dx, *dr, *dg, *dh, *dyt = nullptr; // dyt := FP16 y between kernels (unfused only)
   uint8_t* dy;
-  float* ds;
+  float* ds; // ds := per-token scales [T]
   CUDA_CHECK(cudaMalloc(&dx, n * 2));
   CUDA_CHECK(cudaMalloc(&dr, n * 2));
   CUDA_CHECK(cudaMalloc(&dg, H * 2));
@@ -100,7 +100,7 @@ int main(int argc, char** argv) {
   };
 
   const char* status = "NOCHECK";
-  double h_err = -1, s_err = -1, ulp_err = -1, qerr = -1, y16_err = -1;
+  double h_err = -1, s_err = -1, ulp_err = -1, qerr = -1, y16_err = -1; // see the header for each metric
   if (check) {
     CUDA_CHECK(cudaMemset(dh, 0xff, n * 2));
     CUDA_CHECK(cudaMemset(dy, 0xff, n));
@@ -123,19 +123,19 @@ int main(int argc, char** argv) {
     ulp_err = 0;
     y16_err = fused ? -1 : 0;
     double qe = 0, qm = 0;
-    std::vector<double> y(H);
+    std::vector<double> y(H); // y := FP64 reference row: h, then y
     for (int t = 0; t < T; ++t) {
-      double ss = 0;
+      double ss = 0; // ss := sum of h^2 of token t
       for (int k = 0; k < H; ++k) {
         const size_t i = (size_t)t * H + k;
-        const float hv =
+        const float hv = // hv := reference h = fp16(x + r)
             __half2float(__float2half((float)((double)__half2float(x16[i]) + (double)__half2float(r16[i]))));
         track_max(h_err, std::fabs((double)__half2float(gh[i]) - hv));
         y[k] = hv;
         ss += (double)hv * hv;
       }
-      const double rstd = 1.0 / std::sqrt(ss / H + eps);
-      double amax = 0;
+      const double rstd = 1.0 / std::sqrt(ss / H + eps); // rstd := 1 / RMS(h)
+      double amax = 0;                                   // amax := max |y| of token t
       for (int k = 0; k < H; ++k) {
         y[k] = y[k] * rstd * (double)__half2float(g16[k]);
         if (!fused) { // the unfused path stores y in FP16: check it, then use it
@@ -145,13 +145,13 @@ int main(int argc, char** argv) {
         }
         amax = std::max(amax, std::fabs(y[k]));
       }
-      const double sc = amax > 0 ? amax / 448.0 : 1.0;
+      const double sc = amax > 0 ? amax / 448.0 : 1.0; // sc := reference FP8 scale
       track_max(s_err, std::fabs(gs[t] - sc) / sc);
       for (int k = 0; k < H; ++k) {
         const size_t i = (size_t)t * H + k;
         __nv_fp8_e4m3 f;
         f.__x = gy[i];
-        const double q = (double)(float)f, target = y[k] / sc;
+        const double q = (double)(float)f, target = y[k] / sc; // q := kernel's FP8 value, target := exact y / scale
         track_max(ulp_err, std::fabs(q - target) / e4m3_ulp(target));
         track_max(qe, std::fabs(q * gs[t] - y[k]));
         qm = std::max(qm, std::fabs(y[k]));
@@ -175,8 +175,8 @@ int main(int argc, char** argv) {
     if (i >= warmup) ms.push_back(tt);
   }
   const double med = median(ms), mn = *std::min_element(ms.begin(), ms.end());
-  const double fused_bytes = 7.0 * n + 4.0 * T + 2.0 * H;
-  const double own = fused ? fused_bytes : 13.0 * n + 4.0 * T + 4.0 * H;
+  const double fused_bytes = 7.0 * n + 4.0 * T + 2.0 * H;                // minimum traffic (fused)
+  const double own = fused ? fused_bytes : 13.0 * n + 4.0 * T + 4.0 * H; // own := traffic of this implementation
   printf("RESULT impl=%s T=%d H=%d status=%s h_err=%.3e scale_rel_err=%.3e fp8_ulp_err=%.3f y16_ulp_err=%.3f "
          "quant_err=%.3e "
          "median_ms=%.4f min_ms=%.4f own_bytes=%.0f min_bytes=%.0f gbps=%.1f reps=%d flush=%d\n",

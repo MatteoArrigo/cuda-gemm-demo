@@ -14,14 +14,14 @@
 template <int BS>
 __global__ void k03_smem(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ C, int M, int N,
                          int K, float alpha, float beta) {
-  __shared__ float As[BS][BS];
-  __shared__ float Bs[BS][BS];
+  __shared__ float As[BS][BS]; // As[r][c] := A[row r of the C tile][k = t + c] for the current k-slice t
+  __shared__ float Bs[BS][BS]; // Bs[r][c] := B[k = t + r][col c of the C tile] for the current k-slice t
   const int tx = threadIdx.x, ty = threadIdx.y;
-  const int row = blockIdx.y * BS + ty;
-  const int col = blockIdx.x * BS + tx;
+  const int row = blockIdx.y * BS + ty; // row := global output row of this thread
+  const int col = blockIdx.x * BS + tx; // col := global output column of this thread
 
   float acc = 0.f;
-  for (int t = 0; t < K; t += BS) {
+  for (int t = 0; t < K; t += BS) { // t := first k of the current BS-wide k-slice
     As[ty][tx] = A[row * K + (t + tx)];
     Bs[ty][tx] = B[(t + ty) * N + col];
     __syncthreads(); // tile fully loaded before anyone reads it

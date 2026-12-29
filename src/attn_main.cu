@@ -45,8 +45,8 @@ int main(int argc, char** argv) {
     printf("RESULT impl=%s status=SKIP (unfused needs S%%8==0)\n", impl.c_str());
     return 0;
   }
-  const size_t n = (size_t)B * H * S * D;
-  const double flops = 4.0 * B * H * (double)S * S * D * (causal ? 0.5 : 1.0);
+  const size_t n = (size_t)B * H * S * D;                                      // n := elements per Q / K / V / O tensor
+  const double flops = 4.0 * B * H * (double)S * S * D * (causal ? 0.5 : 1.0); // 2 GEMMs x 2 flop; causal: half
 
   std::vector<float> hq(n), hk(n), hv(n);
   fill_random(hq, 11);
@@ -54,7 +54,7 @@ int main(int argc, char** argv) {
   fill_random(hv, 13);
   for (auto& x : hq) x *= qk_scale;
   for (auto& x : hk) x *= qk_scale;
-  float* d32;
+  float* d32; // d32 := FP32 staging buffer for the host -> FP16 upload
   CUDA_CHECK(cudaMalloc(&d32, n * 4));
   __half *dq, *dk, *dv, *dout, *dref = nullptr;
   for (__half** p : {&dq, &dk, &dv, &dout}) CUDA_CHECK(cudaMalloc(p, n * 2));
@@ -76,7 +76,7 @@ int main(int argc, char** argv) {
   };
 
   const char* status = "NOCHECK";
-  double cpu_err = -1, ref_err = -1;
+  double cpu_err = -1, ref_err = -1; // cpu_err := vs FP64 CPU rows, ref_err := vs unfused pipeline
   // Gate = independent double-precision CPU reference. Output is FP16 (rounding 2^-11 = 4.9e-4) and P is rounded to
   // FP16 before P*V, so the fused kernel lands at ~3e-4; the unfused pipeline also rounds S to FP16 in HBM and is
   // ~5x less accurate (looser gate). The whole-tensor cross-check against the unfused pipeline is a sanity bound.
@@ -88,7 +88,7 @@ int main(int argc, char** argv) {
     std::vector<__half> got(n);
     CUDA_CHECK(cudaMemcpy(got.data(), dout, n * 2, cudaMemcpyDeviceToHost));
     // (a) independent double-precision CPU reference on sampled rows
-    uint32_t st = 77u;
+    uint32_t st = 77u; // st := xorshift state picking the sampled rows
     double e = 0, m = 0;
     auto r16 = [](float x) { return (double)__half2float(__float2half(x)); };
     for (int t = 0; t < 48; ++t) {
@@ -100,9 +100,9 @@ int main(int argc, char** argv) {
       };
       int b = rnd(B), h = rnd(H),
           i = (t < 4) ? (t == 0 ? 0 : S - 1 - (t - 1)) : rnd(S); // include first/last rows
-      const size_t base = ((size_t)b * H + h) * S * D;
-      int lim = causal ? i + 1 : S;
-      std::vector<double> sc(lim);
+      const size_t base = ((size_t)b * H + h) * S * D;           // base := offset of head (b, h)
+      int lim = causal ? i + 1 : S;                              // lim := keys visible to query i
+      std::vector<double> sc(lim);                               // sc[j] := score, then unnormalised softmax weight
       double mx = -1e300;
       for (int j = 0; j < lim; ++j) {
         double a = 0;
@@ -152,7 +152,7 @@ int main(int argc, char** argv) {
     float t = timer.stop();
     if (i >= warmup) ms.push_back(t);
   }
-  double med = median(ms), mn = *std::min_element(ms.begin(), ms.end());
+  double med = median(ms), mn = *std::min_element(ms.begin(), ms.end()); // med / mn := median / best time (ms)
   printf("RESULT impl=%s variant=%d B=%d H=%d S=%d D=%d causal=%d status=%s cpu_rel_err=%.3e vs_unfused_rel_err=%.3e "
          "tol=%.1e median_ms=%.4f min_ms=%.4f tflops=%.3f reps=%d\n",
          impl.c_str(), variant, B, H, S, D, (int)causal, status, cpu_err, ref_err, kTol, med, mn,

@@ -17,10 +17,10 @@
 template <int BS>
 __global__ void k01_naive(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ C, int M, int N,
                           int K, float alpha, float beta) {
-  const int row = blockIdx.x * BS + threadIdx.x;
-  const int col = blockIdx.y * BS + threadIdx.y;
+  const int row = blockIdx.x * BS + threadIdx.x; // row := output row; lanes of a warp differ in row (bad)
+  const int col = blockIdx.y * BS + threadIdx.y; // col := output column, constant across the warp
   if (row < M && col < N) {
-    float acc = 0.f;
+    float acc = 0.f; // acc := running dot product of row `row` of A and column `col` of B
     for (int k = 0; k < K; ++k) acc += A[row * K + k] * B[k * N + col];
     C[row * N + col] = alpha * acc + beta * C[row * N + col];
   }

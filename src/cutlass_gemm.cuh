@@ -20,7 +20,7 @@ using CutlassGemm = cutlass::gemm::device::Gemm<cutlass::half_t, cutlass::layout
 
 inline void cutlass_gemm_f16(const __half* A, const __half* B, float* C, int M, int N, int K, float alpha, float beta,
                              cudaStream_t s) {
-  static CutlassGemm op;
+  static CutlassGemm op;     // op := the CUTLASS operator (stateless, reused across calls)
   static void* ws = nullptr; // no split-K -> no workspace needed
   typename CutlassGemm::Arguments args({M, N, K}, {reinterpret_cast<const cutlass::half_t*>(A), K},
                                        {reinterpret_cast<const cutlass::half_t*>(B), N}, {C, N}, {C, N}, {alpha, beta});

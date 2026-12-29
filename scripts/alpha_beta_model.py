@@ -35,17 +35,18 @@ def read(p):
 
 def fit(points):
     """weighted least squares for t = a + S*b, weights 1/t^2 -> returns (alpha_us, B_bus_GBps, max_rel_residual)"""
-    sw = swx = swy = swxx = swxy = 0.0
+    sw = swx = swy = swxx = swxy = 0.0  # weighted sums of 1, S, t, S^2, S*t (normal equations)
     for S, t in points:
         w = 1.0 / (t * t)
         sw += w; swx += w * S; swy += w * t; swxx += w * S * S; swxy += w * S * t
-    det = sw * swxx - swx * swx
+    det = sw * swxx - swx * swx  # det := determinant of the 2x2 normal-equation matrix
     a = (swxx * swy - swx * swxy) / det
     b = (sw * swxy - swx * swy) / det
-    res = max(abs(a + b * S - t) / t for S, t in points)
+    res = max(abs(a + b * S - t) / t for S, t in points)  # res := worst relative residual
     return a, 1e-3 / b, res        # t in us, S in bytes -> b in us/byte -> B = 1/b bytes/us = 1e-3/b GB/s
 
 
+# t_ar := modelled ring all-reduce time (us) of bytes_ over n ranks
 def t_ar(bytes_, n, alpha_us, bbus_gbps):
     if n == 1: return 0.0
     return alpha_us + 2.0 * (n - 1) / n * bytes_ / (bbus_gbps * 1e3)    # us
@@ -65,16 +66,18 @@ def main():
     a = ap.parse_args()
 
     # ------------------------------------------------------------ 1. fit
+    # ar := measured multi-GPU all-reduce rows of this dtype
     ar = [r for r in read(a.ar) if r["source"] == "ours" and r["dtype"] == a.dtype and int(r["ngpus"]) > 1
           and not r["status"].startswith("FAIL")]
     if not ar:
         raise SystemExit(f"no multi-GPU all-reduce rows in {a.ar}: run kaggle/run_kaggle.sh and scripts/ingest_kaggle.py first")
-    n = int(ar[0]["ngpus"])
+    n = int(ar[0]["ngpus"])  # n := number of ranks
+    # pts_all := (bytes sent per rank, measured us) per size
     pts_all = [(2.0 * (n - 1) / n * int(r["bytes"]), float(r["time_us"])) for r in ar]
     a_all, b_all, r_all = fit(pts_all)
-    pts = [(S, t) for S, t in pts_all if S / (2.0 * (n - 1) / n) >= a.min_bytes]
+    pts = [(S, t) for S, t in pts_all if S / (2.0 * (n - 1) / n) >= a.min_bytes]  # pts := large-message points only
     alpha, bbus, res = fit(pts)
-    peak_meas = max(float(r["busbw_GBps"]) for r in ar)
+    peak_meas = max(float(r["busbw_GBps"]) for r in ar)  # peak_meas := best measured busbw
     half_size = alpha * 1e-6 * bbus * 1e9 / (2.0 * (n - 1) / n)   # bytes at which latency = bandwidth term ("n_1/2")
     print(f"== 1. FIT (measured, {n} GPUs, {a.dtype}, {len(ar)} sizes {ar[0]['bytes']}..{ar[-1]['bytes']} B)")
     print(f"   all sizes      : alpha = {a_all:.1f} us   B_bus = {b_all:.2f} GB/s   max relative residual = {100 * r_all:.1f}%")
@@ -85,6 +88,7 @@ def main():
         b_ = int(r["bytes"]); m_ = float(r["time_us"]); f_ = t_ar(b_, n, alpha, bbus)
         print(f"   {b_:>11}{m_:>13.2f}{f_:>10.2f}{100 * (f_ - m_) / m_:>9.1f}%")
     print(f"   highest measured busbw = {peak_meas:.2f} GB/s; half-bandwidth message size n_1/2 = {half_size / 1024:.0f} KiB")
+    # nt := nccl-tests rows on the same GPU count
     nt = [r for r in read(a.ar) if r["source"] == "nccl-tests" and r["dtype"] == a.dtype and int(r["ngpus"] or 0) == n]
     if nt:
         big = max(nt, key=lambda r: int(r["bytes"]))
@@ -97,6 +101,7 @@ def main():
            dict(kind="FIT all sizes (measured, for comparison)", gpu=f"{n}x measured", p=n, chunks="",
                 alpha_us=f"{a_all:.2f}", bus_GBps=f"{b_all:.3f}", fit_min_bytes=0, max_rel_residual=f"{r_all:.4f}")]
     # ------------------------------------------------------------ 2. check on the measured TP MLP
+    # tp := measured TP MLP rows on the same GPU count
     tp = [r for r in read(a.tp) if int(r["ngpus"]) == n and r.get("check_status") != "FAIL"]
     if tp:
         print(f"\n== 2. CHECK: model vs measured TP MLP on the same {n} GPUs (compute terms measured, t_ar from the fit)")
@@ -106,21 +111,21 @@ def main():
         shapes = sorted({(int(r["M"]), int(r["H"]), int(r["F"])) for r in tp})
         for M, H, F in shapes:
             rs = [r for r in tp if (int(r["M"]), int(r["H"]), int(r["F"])) == (M, H, F)]
-            base = next((r for r in rs if r["mode"] == "tp"), None)
+            base = next((r for r in rs if r["mode"] == "tp"), None)  # base := the unchunked TP row
             if not base: continue
             g1 = float(base["gemm1_gelu_ms"])
-            ser = {int(r["chunks"]): r for r in rs if r["mode"] == "serial"}
+            ser = {int(r["chunks"]): r for r in rs if r["mode"] == "serial"}  # ser[C] := serial row with C chunks
             for r in [base] + [r for r in rs if r["mode"] == "overlap"]:
                 C = int(r["chunks"])
                 g2 = float(base["gemm2_ms"]) if C == 1 else float(ser[C]["gemm2_ms"]) if C in ser else float(base["gemm2_ms"])
-                ac = t_ar(M * H * 2 / C, n, alpha, bbus) * 1e-3
+                ac = t_ar(M * H * 2 / C, n, alpha, bbus) * 1e-3  # ac := modelled all-reduce of one chunk (ms)
                 model = g1 + g2 + ac if C == 1 else g1 + g2 / C + (C - 1) * max(g2 / C, ac) + ac
                 meas = float(r["total_ms"])
                 tag = "serial" if C == 1 else f"overlap{C}"
                 print(f"   M={M:<5}H={H:<5}F={F:<7}{tag:<11}{meas:>12.3f}{model:>10.3f}{100 * (model - meas) / meas:>6.0f}%")
                 out.append(dict(kind="CHECK (measured compute + fitted all-reduce)", gpu=f"{n}x measured", p=n, M=M, H=H,
                                 F=F, chunks=C, measured_ms=f"{meas:.4f}", model_ms=f"{model:.4f}"))
-        singles = [float(r["tflops"]) for r in read(a.tp) if r["mode"] == "single"]
+        singles = [float(r["tflops"]) for r in read(a.tp) if r["mode"] == "single"]  # singles := single-GPU TFLOPS
         if singles:
             eff = max(singles) / T4_FP16_TC_TFLOPS
             print(f"   (best single-GPU MLP reached {100 * eff:.0f}% of the T4's 65 TFLOPS datasheet FP16 peak)")
@@ -147,11 +152,12 @@ def main():
                         fl = 4.0 * M * H * F / p
                         by = 2.0 * (2 * H * F / p + M * H + M * F / p + M * H)
                         return max(fl / (ge * H100_FP16_TC_TFLOPS * 1e12), by / (a.hbm_eff * H100_HBM_GBPS * 1e9)) * 1e3
-                    t1 = comp_ms(1)
+                    t1 = comp_ms(1)  # t1 := 1-GPU compute time
                     for p in (2, 4, 8):
                         comp = comp_ms(p)
+                        # comm := modelled all-reduce (ms)
                         comm = t_ar(M * H * 2, p, al, be * H100_NVLINK_GBPS_PER_DIR) * 1e-3
-                        ser, ov = comp + comm, max(comp, comm)
+                        ser, ov = comp + comm, max(comp, comm)  # ser := no overlap, ov := perfect overlap
                         if p == 8 or (ge == effs[0] and be == buss[0] and al == alphas[0]):
                             print(f"   {M:>6}{p:>3}{ge:>9.2f}{be:>8.2f}{al:>6.0f}{comp:>11.4f}{comm:>10.4f}"
                                   f"{100 * comm / ser:>15.0f}%{t1 / ser:>22.2f}{t1 / ov:>18.2f}")

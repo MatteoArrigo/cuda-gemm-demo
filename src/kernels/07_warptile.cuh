@@ -26,24 +26,26 @@ template <int BM, int BN, int BK, int WM, int WN>
 __global__ void __launch_bounds__((BM / WM) * (BN / WN) * 32)
     k07_warptile(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ C, int M, int N, int K,
                  float alpha, float beta) {
-  constexpr int WARPS_N = BN / WN, NT = (BM / WM) * WARPS_N * 32;
-  constexpr int LANES_N = 8, LANES_M = 4;
+  constexpr int WARPS_N = BN / WN, NT = (BM / WM) * WARPS_N * 32; // WARPS_N := warps along N, NT := threads per block
+  constexpr int LANES_N = 8, LANES_M = 4; // lane grid inside a warp: 4 rows x 8 cols of 4x4 sub-tiles
+  // WMITER / WNITER := 16x32 warp passes along M / N
   constexpr int WMITER = WM / (LANES_M * 4), WNITER = WN / (LANES_N * 4);
-  constexpr int LDA = BM + 4;
+  constexpr int LDA = BM + 4; // LDA := padded row stride of the transposed A tile
   static_assert(BM * BK / 4 == NT && BK * BN / 4 == NT, "one float4 per thread per tile");
   static_assert(BK == 8, "A-store bank-conflict analysis assumes BK/4 == 2 (see kernel 6)");
   __shared__ __align__(16) float As[BK * LDA];
   __shared__ __align__(16) float Bs[BK * BN];
 
-  const int tid = threadIdx.x, w = tid / 32, l = tid % 32;
-  const int warp_m = w / WARPS_N, warp_n = w % WARPS_N;
-  const int lane_m = l / LANES_N, lane_n = l % LANES_N;
+  const int tid = threadIdx.x, w = tid / 32, l = tid % 32; // w := warp id, l := lane id
+  const int warp_m = w / WARPS_N, warp_n = w % WARPS_N;    // (warp_m, warp_n) := warp position in the block tile
+  const int lane_m = l / LANES_N, lane_n = l % LANES_N;    // (lane_m, lane_n) := lane position in the 4 x 8 lane grid
   const float* Ablk = A + (size_t)blockIdx.y * BM * K;
   const float* Bblk = B + (size_t)blockIdx.x * BN;
   const int a_row = tid / (BK / 4), a_c4 = tid % (BK / 4);
   const int b_row = tid / (BN / 4), b_c4 = tid % (BN / 4);
 
-  float acc[WMITER][WNITER][4][4] = {};
+  float acc[WMITER][WNITER][4][4] = {}; // acc[wm][wn][i][j] := output (i, j) of sub-tile (wm, wn)
+  // ra[wm] := 4 A values of sub-tile row wm, rb[wn] := 4 B values of sub-tile col wn
   float ra[WMITER][4], rb[WNITER][4];
   for (int t = 0; t < K; t += BK) {
     float4 va = *reinterpret_cast<const float4*>(&Ablk[(size_t)a_row * K + t + 4 * a_c4]);

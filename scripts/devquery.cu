@@ -10,7 +10,7 @@ int main() {
   printf("devices=%d driver_cuda=%d runtime_cuda=%d\n", n, drv, rt);
   cudaDeviceProp p;
   cudaGetDeviceProperties(&p, 0);
-  int clk = 0, mclk = 0, bus = 0;
+  int clk = 0, mclk = 0, bus = 0; // SM clock (kHz), memory clock (kHz), bus width (bits)
   cudaDeviceGetAttribute(&clk, cudaDevAttrClockRate, 0);
   cudaDeviceGetAttribute(&mclk, cudaDevAttrMemoryClockRate, 0);
   cudaDeviceGetAttribute(&bus, cudaDevAttrGlobalMemoryBusWidth, 0);

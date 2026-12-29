@@ -14,7 +14,7 @@ __device__ __forceinline__ void cp_async16(void* smem_dst, const void* gmem_src)
 // (src-size operand = 0 -> the source is not read). Used for the ragged edges of M, N, K.
 __device__ __forceinline__ void cp_async16_zfill(void* smem_dst, const void* gmem_src, bool valid) {
   uint32_t s = static_cast<uint32_t>(__cvta_generic_to_shared(smem_dst));
-  int sz = valid ? 16 : 0;
+  int sz = valid ? 16 : 0; // sz := bytes actually read from global (0 => pure zero-fill)
   asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;\n" ::"r"(s), "l"(gmem_src), "r"(sz));
 }
 __device__ __forceinline__ void cp_async_commit() { asm volatile("cp.async.commit_group;\n" ::); }

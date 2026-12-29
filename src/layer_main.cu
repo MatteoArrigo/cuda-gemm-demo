@@ -5,7 +5,7 @@
 
 #include "layer/transformer_layer.cuh"
 
-static __half* upload(const std::vector<float>& h) {
+static __half* upload(const std::vector<float>& h) { // upload(h) := new device FP16 copy of h
   __half* d;
   CUDA_CHECK(cudaMalloc(&d, h.size() * 2));
   std::vector<__half> t(h.size());
@@ -13,6 +13,7 @@ static __half* upload(const std::vector<float>& h) {
   CUDA_CHECK(cudaMemcpy(d, t.data(), h.size() * 2, cudaMemcpyHostToDevice));
   return d;
 }
+// rnd := n values uniform in [offset - scale, offset + scale), already FP16-exact
 static std::vector<float> rnd(size_t n, uint32_t seed, float scale, float offset = 0.f) {
   std::vector<float> v(n);
   fill_random(v, seed);
@@ -25,7 +26,7 @@ using Vd = std::vector<double>;
 static Vd ln_cpu(const Vd& x, const std::vector<float>& g, const std::vector<float>& b, int T, int dm) {
   Vd y(x.size());
   for (int t = 0; t < T; ++t) {
-    double m = 0, v = 0;
+    double m = 0, v = 0; // m := mean, v := variance of row t
     for (int i = 0; i < dm; ++i) m += x[(size_t)t * dm + i];
     m /= dm;
     for (int i = 0; i < dm; ++i) {
@@ -42,7 +43,7 @@ static Vd gemm_cpu(const Vd& X, const std::vector<float>& W, const std::vector<f
   Vd Y((size_t)T * N);
   for (int t = 0; t < T; ++t)
     for (int n = 0; n < N; ++n) {
-      double a = bias[n];
+      double a = bias[n]; // a := Y[t][n], accumulated in FP64
       for (int k = 0; k < K; ++k) a += X[(size_t)t * K + k] * (double)W[(size_t)k * N + n];
       Y[(size_t)t * N + n] = a;
     }
@@ -50,7 +51,7 @@ static Vd gemm_cpu(const Vd& X, const std::vector<float>& W, const std::vector<f
 }
 
 int main(int argc, char** argv) {
-  LayerDims d{2, 1024, 16, 64};
+  LayerDims d{2, 1024, 16, 64}; // d := {B, S, H, D} defaults
   int reps = 20, warmup = 5, variant = kFlashAuto;
   bool check = false, cpu_check = false;
   std::string impl = "fused";
@@ -77,14 +78,14 @@ int main(int argc, char** argv) {
       return 2;
     }
   }
-  const int T = d.T(), dm = d.dm(), dff = d.dff();
+  const int T = d.T(), dm = d.dm(), dff = d.dff(); // T := tokens, dm := model width, dff := MLP width
   // LayerNorm runs dm/8 threads per row (whole warps, <= 1024); the unfused attention baseline needs S % 8 == 0.
   if (dm % 256 || dm > 8192 || d.S % 8) {
     fprintf(stderr, "need H*D %% 256 == 0, H*D <= 8192 and S %% 8 == 0\n");
     return 2;
   }
 
-  auto wscale = [](int fan_in) { return std::sqrt(3.f / fan_in); };
+  auto wscale = [](int fan_in) { return std::sqrt(3.f / fan_in); }; // U(-1,1) * wscale has variance 1/fan_in
   std::vector<float> hx = rnd((size_t)T * dm, 1, 2.f), hg1 = rnd(dm, 2, 0.1f, 1.f), hb1 = rnd(dm, 3, 0.1f),
                      hg2 = rnd(dm, 4, 0.1f, 1.f), hb2 = rnd(dm, 5, 0.1f),
                      hwqkv = rnd((size_t)dm * 3 * dm, 6, wscale(dm)), hbqkv = rnd(3 * dm, 7, 0.02f),
@@ -98,9 +99,9 @@ int main(int argc, char** argv) {
   for (__half** p : {&bf.h, &bf.attn, &bf.x2}) CUDA_CHECK(cudaMalloc(p, (size_t)T * dm * 2));
   CUDA_CHECK(cudaMalloc(&bf.qkv, (size_t)T * 3 * dm * 2));
   CUDA_CHECK(cudaMalloc(&bf.ff, (size_t)T * dff * 2));
-  const bool need_ws = impl == "library" || check || cpu_check;
+  const bool need_ws = impl == "library" || check || cpu_check; // need_ws := the unfused attention will run
   if (need_ws) CUDA_CHECK(cudaMalloc(&bf.attn_ws, attn_unfused_workspace_bytes(d.H, d.S)));
-  __half *dy, *dy2;
+  __half *dy, *dy2; // dy := fused output, dy2 := library output
   CUDA_CHECK(cudaMalloc(&dy, (size_t)T * dm * 2));
   CUDA_CHECK(cudaMalloc(&dy2, (size_t)T * dm * 2));
   cublasHandle_t cb;
@@ -109,13 +110,13 @@ int main(int argc, char** argv) {
   auto run_lib = [&]() { layer_library(cb, d, w, bf, dx, dy2, 0); };
 
   const char* status = "NOCHECK";
-  double cpu_err = -1, cross_err = -1;
+  double cpu_err = -1, cross_err = -1; // cpu_err := fused vs FP64 CPU, cross_err := fused vs library
   if (check || cpu_check) {
     run_fused();
     run_lib();
     CUDA_CHECK(cudaDeviceSynchronize());
     CUDA_CHECK(cudaGetLastError());
-    std::vector<__half> gf((size_t)T * dm), gl((size_t)T * dm);
+    std::vector<__half> gf((size_t)T * dm), gl((size_t)T * dm); // gf / gl := fused / library output on the host
     CUDA_CHECK(cudaMemcpy(gf.data(), dy, gf.size() * 2, cudaMemcpyDeviceToHost));
     CUDA_CHECK(cudaMemcpy(gl.data(), dy2, gl.size() * 2, cudaMemcpyDeviceToHost));
     double e = 0, m = 0;
@@ -129,12 +130,12 @@ int main(int argc, char** argv) {
     if (cpu_check) { // FP64 reference of the whole layer
       Vd x(hx.begin(), hx.end());
       Vd h1 = ln_cpu(x, hg1, hb1, T, dm), qkv = gemm_cpu(h1, hwqkv, hbqkv, T, dm, 3 * dm);
-      Vd att((size_t)T * dm);
+      Vd att((size_t)T * dm); // att := attention output [T, dm]
       for (int b = 0; b < d.B; ++b)
         for (int hh = 0; hh < d.H; ++hh)
           for (int i = 0; i < d.S; ++i) {
-            std::vector<double> sc(i + 1);
-            double mx = -1e300;
+            std::vector<double> sc(i + 1); // sc[j] := score of query i vs key j <= i, then softmax weight
+            double mx = -1e300;            // mx := max score (stable softmax)
             for (int j = 0; j <= i; ++j) {
               double a = 0;
               for (int c = 0; c < d.D; ++c)
@@ -160,7 +161,7 @@ int main(int argc, char** argv) {
       for (auto& v : f) v = 0.5 * v * (1 + std::tanh(0.7978845608028654 * (v + 0.044715 * v * v * v)));
       Vd yy = gemm_cpu(f, hw2, hb2_, T, dff, dm);
       for (size_t i = 0; i < yy.size(); ++i) yy[i] += x2[i];
-      double e2 = 0, m2 = 0;
+      double e2 = 0, m2 = 0; // e2 := max |err|, m2 := max |ref|
       for (size_t i = 0; i < yy.size(); ++i) {
         track_max(e2, std::fabs(yy[i] - __half2float(gf[i])));
         m2 = std::max(m2, std::fabs(yy[i]));
@@ -183,7 +184,7 @@ int main(int argc, char** argv) {
   }
   const double flops = 24.0 * T * (double)dm * dm +
                        2.0 * d.B * (double)d.S * d.S * dm; // 4 GEMMs (QKV, out, MLP up, MLP down) + causal attention
-  double med = median(ms);
+  double med = median(ms);                                 // med := median time (ms)
   printf("RESULT impl=%s B=%d S=%d H=%d D=%d dm=%d tokens=%d status=%s cpu_rel_err=%.3e "
          "fused_vs_library_rel_err=%.3e median_ms=%.4f tflops=%.3f tokens_per_s=%.0f\n",
          impl.c_str(), d.B, d.S, d.H, d.D, dm, T, status, cpu_err, cross_err, med, flops / (med * 1e-3) / 1e12,

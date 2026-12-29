@@ -25,20 +25,20 @@ template <int BM, int BN, int BK, int WM, int WN>
 __global__ void __launch_bounds__((BM / WM) * (BN / WN) * 32)
     k09_wmma(const __half* __restrict__ A, const __half* __restrict__ B, float* __restrict__ C, int M, int N, int K,
              float alpha, float beta) {
-  constexpr int PAD = 8;
-  constexpr int WARPS_N = BN / WN, NT = (BM / WM) * WARPS_N * 32;
-  constexpr int FM = WM / 16, FN = WN / 16;
-  constexpr int A_V = BM * BK / 8 / NT, B_V = BK * BN / 8 / NT;
+  constexpr int PAD = 8; // PAD := extra halves per smem row (16 B) to break bank conflicts
+  constexpr int WARPS_N = BN / WN, NT = (BM / WM) * WARPS_N * 32; // WARPS_N := warps along N, NT := threads per block
+  constexpr int FM = WM / 16, FN = WN / 16;                       // FM x FN := 16x16 accumulator fragments per warp
+  constexpr int A_V = BM * BK / 8 / NT, B_V = BK * BN / 8 / NT;   // A_V / B_V := uint4 (8-half) copies per thread
   static_assert(BM * BK / 8 % NT == 0 && BK * BN / 8 % NT == 0, "tile copies must divide evenly");
   __shared__ __align__(128) __half As[BM][BK + PAD];
   __shared__ __align__(128) __half Bs[BK][BN + PAD];
 
-  const int tid = threadIdx.x, w = tid / 32;
-  const int warp_m = w / WARPS_N, warp_n = w % WARPS_N;
+  const int tid = threadIdx.x, w = tid / 32;            // w := warp id
+  const int warp_m = w / WARPS_N, warp_n = w % WARPS_N; // (warp_m, warp_n) := warp position in the block tile
   const __half* Ablk = A + (size_t)blockIdx.y * BM * K;
   const __half* Bblk = B + (size_t)blockIdx.x * BN;
 
-  wmma::fragment<wmma::accumulator, 16, 16, 16, float> acc[FM][FN];
+  wmma::fragment<wmma::accumulator, 16, 16, 16, float> acc[FM][FN]; // acc[i][j] := 16x16 C fragment (i, j) of this warp
   #pragma unroll
   for (int i = 0; i < FM; ++i)
     #pragma unroll
@@ -47,20 +47,22 @@ __global__ void __launch_bounds__((BM / WM) * (BN / WN) * 32)
   for (int t = 0; t < K; t += BK) {
     #pragma unroll
     for (int i = 0; i < A_V; ++i) {
-      int idx = tid + i * NT, row = idx / (BK / 8), c8 = idx % (BK / 8);
+      int idx = tid + i * NT, row = idx / (BK / 8), c8 = idx % (BK / 8); // row, c8 := A tile row / 8-half chunk
       *reinterpret_cast<uint4*>(&As[row][c8 * 8]) =
           *reinterpret_cast<const uint4*>(&Ablk[(size_t)row * K + t + c8 * 8]);
     }
     #pragma unroll
     for (int i = 0; i < B_V; ++i) {
-      int idx = tid + i * NT, row = idx / (BN / 8), c8 = idx % (BN / 8);
+      int idx = tid + i * NT, row = idx / (BN / 8), c8 = idx % (BN / 8); // row, c8 := B tile row / 8-half chunk
       *reinterpret_cast<uint4*>(&Bs[row][c8 * 8]) =
           *reinterpret_cast<const uint4*>(&Bblk[(size_t)(t + row) * N + c8 * 8]);
     }
     __syncthreads();
     #pragma unroll
-    for (int kk = 0; kk < BK; kk += 16) {
+    for (int kk = 0; kk < BK; kk += 16) { // kk := first k of the current 16-wide wmma slice
+      // fa[i] := A fragment for C row-fragment i
       wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> fa[FM];
+      // fb[j] := B fragment for C col-fragment j
       wmma::fragment<wmma::matrix_b, 16, 16, 16, __half, wmma::row_major> fb[FN];
       #pragma unroll
       for (int i = 0; i < FM; ++i) wmma::load_matrix_sync(fa[i], &As[warp_m * WM + i * 16][kk], BK + PAD);
@@ -79,6 +81,7 @@ __global__ void __launch_bounds__((BM / WM) * (BN / WN) * 32)
   for (int i = 0; i < FM; ++i)
     #pragma unroll
     for (int j = 0; j < FN; ++j) {
+      // cp := top-left of C fragment (i, j) in global memory
       float* cp = C + (size_t)(blockIdx.y * BM + warp_m * WM + i * 16) * N + blockIdx.x * BN + warp_n * WN + j * 16;
       if (beta != 0.f) {
         wmma::fragment<wmma::accumulator, 16, 16, 16, float> fc;

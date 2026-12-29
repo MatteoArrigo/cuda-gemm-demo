@@ -32,11 +32,12 @@ template <int BM, int BN, int BK, int WM, int WN, int STAGES, int PAD>
 __global__ void __launch_bounds__((BM / WM) * (BN / WN) * 32)
     k08_async(const float* __restrict__ A, const float* __restrict__ B, float* __restrict__ C, int M, int N, int K,
               float alpha, float beta) {
-  constexpr int WARPS_N = BN / WN, NT = (BM / WM) * WARPS_N * 32;
+  constexpr int WARPS_N = BN / WN, NT = (BM / WM) * WARPS_N * 32; // WARPS_N := warps along N, NT := threads per block
   constexpr int LANES_N = 8, LANES_M = 4;
+  // WMITER / WNITER := 16x32 warp passes along M / N
   constexpr int WMITER = WM / (LANES_M * 4), WNITER = WN / (LANES_N * 4);
-  constexpr int BKP = BK + PAD; // padded row stride of the A tile (floats), see header
-  constexpr int A_STAGE = BM * BKP, B_STAGE = BK * BN;
+  constexpr int BKP = BK + PAD;                        // padded row stride of the A tile (floats), see header
+  constexpr int A_STAGE = BM * BKP, B_STAGE = BK * BN; // A_STAGE / B_STAGE := floats per ring slot
   constexpr int A_F4 = BM * BK / 4 / NT, B_F4 = BK * BN / 4 / NT; // float4 copies per thread
   static_assert(BM * BK / 4 % NT == 0 && BK * BN / 4 % NT == 0, "tile copies must divide evenly");
   static_assert(BK % 4 == 0, "k is consumed 4 at a time");
@@ -44,9 +45,9 @@ __global__ void __launch_bounds__((BM / WM) * (BN / WN) * 32)
   float* As = smem;                    // [STAGES][BM][BK]
   float* Bs = smem + STAGES * A_STAGE; // [STAGES][BK][BN]
 
-  const int tid = threadIdx.x, w = tid / 32, l = tid % 32;
-  const int warp_m = w / WARPS_N, warp_n = w % WARPS_N;
-  const int lane_m = l / LANES_N, lane_n = l % LANES_N;
+  const int tid = threadIdx.x, w = tid / 32, l = tid % 32; // w := warp id, l := lane id
+  const int warp_m = w / WARPS_N, warp_n = w % WARPS_N;    // (warp_m, warp_n) := warp position in the block tile
+  const int lane_m = l / LANES_N, lane_n = l % LANES_N;    // (lane_m, lane_n) := lane position in the 4 x 8 lane grid
   const float* Ablk = A + (size_t)blockIdx.y * BM * K;
   const float* Bblk = B + (size_t)blockIdx.x * BN;
 
@@ -54,32 +55,32 @@ __global__ void __launch_bounds__((BM / WM) * (BN / WN) * 32)
   auto load_tile = [&](int slot, int kt) {
     #pragma unroll
     for (int i = 0; i < A_F4; ++i) {
-      int idx = tid + i * NT, row = idx / (BK / 4), c4 = idx % (BK / 4);
+      int idx = tid + i * NT, row = idx / (BK / 4), c4 = idx % (BK / 4); // row, c4 := A tile row / float4 col
       cp_async16(&As[slot * A_STAGE + row * BKP + c4 * 4], &Ablk[(size_t)row * K + kt * BK + c4 * 4]);
     }
     #pragma unroll
     for (int i = 0; i < B_F4; ++i) {
-      int idx = tid + i * NT, row = idx / (BN / 4), c4 = idx % (BN / 4);
+      int idx = tid + i * NT, row = idx / (BN / 4), c4 = idx % (BN / 4); // row, c4 := B tile row / float4 col
       cp_async16(&Bs[slot * B_STAGE + row * BN + c4 * 4], &Bblk[(size_t)(kt * BK + row) * N + c4 * 4]);
     }
   };
 
-  const int numK = K / BK;
+  const int numK = K / BK; // numK := number of K-tiles
   #pragma unroll
   for (int s = 0; s < STAGES - 1; ++s) {
     if (s < numK) load_tile(s, s);
     cp_async_commit();
   }
 
-  float acc[WMITER][WNITER][4][4] = {};
+  float acc[WMITER][WNITER][4][4] = {}; // acc[wm][wn][i][j] := output (i, j) of sub-tile (wm, wn)
   for (int kt = 0; kt < numK; ++kt) {
     cp_async_wait<STAGES - 2>();
     __syncthreads();
     if (kt + STAGES - 1 < numK) load_tile((kt + STAGES - 1) % STAGES, kt + STAGES - 1);
     cp_async_commit();
 
-    const float* a = As + (kt % STAGES) * A_STAGE;
-    const float* b = Bs + (kt % STAGES) * B_STAGE;
+    const float* a = As + (kt % STAGES) * A_STAGE; // a := ring slot holding A tile kt
+    const float* b = Bs + (kt % STAGES) * B_STAGE; // b := ring slot holding B tile kt
     #pragma unroll
     for (int kk = 0; kk < BK; kk += 4) {
       float ra[WMITER * 4][4]; // [row][k offset 0..3]
@@ -91,7 +92,7 @@ __global__ void __launch_bounds__((BM / WM) * (BN / WN) * 32)
               *reinterpret_cast<const float4*>(&a[(warp_m * WM + wm * (LANES_M * 4) + lane_m * 4 + i) * BKP + kk]);
       #pragma unroll
       for (int j = 0; j < 4; ++j) {
-        float rb[WNITER][4];
+        float rb[WNITER][4]; // rb[wn] := B row kk + j, 4 cols of sub-tile col wn
         #pragma unroll
         for (int wn = 0; wn < WNITER; ++wn)
           *reinterpret_cast<float4*>(rb[wn]) =

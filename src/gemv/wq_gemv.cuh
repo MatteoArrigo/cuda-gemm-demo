@@ -58,20 +58,22 @@ __global__ void __launch_bounds__(128)
                    __half* __restrict__ y, int M, int N, int K) {
   constexpr int KPU = FMT == kW4G128 ? 64 : 32; // k covered by one 128-bit load per lane
   constexpr int U = 4;                          // independent 128-bit loads in flight per lane
-  __shared__ float red[4][16][8 * MT];
+  __shared__ float red[4][16][8 * MT];          // red[w][r][m] := warp w's partial of Y^T[row r of the tile][token m]
+  // rt := 16-row tile of W, g := fragment row (and g+8), t4 := fragment column pair
   const int rt = blockIdx.x, warp = threadIdx.x >> 5, lane = threadIdx.x & 31, g = lane >> 2, t4 = lane & 3;
+  // kq := K per warp, nU := loads per lane, k_begin := my first k
   const int kq = K / 4, nU = kq / KPU, k_begin = warp * kq;
-  const uint4* wp = w + ((size_t)rt * (K / KPU) + (size_t)warp * nU) * 32 + lane;
+  const uint4* wp = w + ((size_t)rt * (K / KPU) + (size_t)warp * nU) * 32 + lane; // wp := my first packed 16 B load
 
-  float acc[MT][4] = {};
+  float acc[MT][4] = {}; // acc[mt] := C fragment of Y^T for tokens mt*8 .. mt*8+7
   // B fragment of tokens m = mt*8 + g: b0 = X[m][k+2t, k+2t+1], b1 = X[m][k+2t+8, +9]; rows m >= M are zero.
   auto mma_tile = [&](const uint32_t (&a)[4], int k) {
     #pragma unroll
     for (int mt = 0; mt < MT; ++mt) {
-      const int m = mt * 8 + g;
-      uint32_t b[2] = {0u, 0u};
+      const int m = mt * 8 + g; // m := token whose B fragment this lane loads
+      uint32_t b[2] = {0u, 0u}; // b := X^T fragment (zero for padded tokens)
       if (m < M) {
-        const __half* xr = x + (size_t)m * K + k + 2 * t4;
+        const __half* xr = x + (size_t)m * K + k + 2 * t4; // xr := X[m][k + 2t]
         b[0] = __ldg(reinterpret_cast<const unsigned int*>(xr));
         b[1] = __ldg(reinterpret_cast<const unsigned int*>(xr + 8));
       }
@@ -80,28 +82,31 @@ __global__ void __launch_bounds__(128)
   };
 
   for (int u0 = 0; u0 < nU; u0 += U) {
-    uint4 wv[U];
+    uint4 wv[U]; // wv[i] := i-th in-flight 16 B of packed weights
     #pragma unroll
     for (int i = 0; i < U; ++i)
       if (u0 + i < nU) wv[i] = __ldg(wp + (size_t)(u0 + i) * 32);
     #pragma unroll
     for (int i = 0; i < U; ++i) {
       if (u0 + i >= nU) break;
-      const int k0 = k_begin + (u0 + i) * KPU;
-      const uint32_t words[4] = {wv[i].x, wv[i].y, wv[i].z, wv[i].w};
+      const int k0 = k_begin + (u0 + i) * KPU;                        // k0 := first k covered by wv[i]
+      const uint32_t words[4] = {wv[i].x, wv[i].y, wv[i].z, wv[i].w}; // words := wv[i] as 4 x 32 bits
       if constexpr (FMT == kW4G128) {
+        // sc := scales of the 16 rows of this tile for group k0 / 128
         const __half* sc = reinterpret_cast<const __half*>(scales) + (size_t)(k0 / 128) * N + rt * 16;
         const __half s_lo = sc[g], s_hi = sc[g + 8]; // rows g and g+8 of this group
+        // s0 / s1 := scale broadcast to half2
         const __half2 s0 = __halves2half2(s_lo, s_lo), s1 = __halves2half2(s_hi, s_hi);
+        // sl / sh := the same as raw 32-bit registers
         const uint32_t sl = *reinterpret_cast<const uint32_t*>(&s0), sh = *reinterpret_cast<const uint32_t*>(&s1);
         const uint32_t magic_sub = 0x64086408u; // half2 {1032, 1032}
         #pragma unroll
         for (int kt = 0; kt < 4; ++kt) {
-          const uint32_t v = words[kt];
+          const uint32_t v = words[kt]; // v := 8 nibbles = this lane's a0..a3 of k16 tile kt
           uint32_t a[4];
           #pragma unroll
           for (int j = 0; j < 4; ++j) {
-            const uint32_t h = ((v >> (4 * j)) & 0x000F000Fu) | 0x64006400u;
+            const uint32_t h = ((v >> (4 * j)) & 0x000F000Fu) | 0x64006400u; // h := half2 {1024 + u_lo, 1024 + u_hi}
             a[j] = hsub_hmul2(h, magic_sub, (j & 1) ? sh : sl);
           }
           mma_tile(a, k0 + kt * 16);
@@ -109,7 +114,7 @@ __global__ void __launch_bounds__(128)
       } else {
         #pragma unroll
         for (int kt = 0; kt < 2; ++kt) {
-          const uint32_t lo = words[2 * kt], hi = words[2 * kt + 1];
+          const uint32_t lo = words[2 * kt], hi = words[2 * kt + 1]; // lo, hi := 8 fp8 = a0..a3 of k16 tile kt
           const uint32_t a[4] = {fp8x2_to_half2((uint16_t)(lo & 0xffff)), fp8x2_to_half2((uint16_t)(lo >> 16)),
                                  fp8x2_to_half2((uint16_t)(hi & 0xffff)), fp8x2_to_half2((uint16_t)(hi >> 16))};
           mma_tile(a, k0 + kt * 16);
@@ -127,10 +132,10 @@ __global__ void __launch_bounds__(128)
   }
   __syncthreads();
   for (int idx = threadIdx.x; idx < 16 * 8 * MT; idx += 128) {
-    const int r = idx / (8 * MT), m = idx % (8 * MT);
+    const int r = idx / (8 * MT), m = idx % (8 * MT); // r := row in the tile, m := token
     if (m >= M) continue;
-    float v = red[0][r][m] + red[1][r][m] + red[2][r][m] + red[3][r][m];
-    const int n = rt * 16 + r;
+    float v = red[0][r][m] + red[1][r][m] + red[2][r][m] + red[3][r][m]; // v := full K sum (4 warps)
+    const int n = rt * 16 + r;                                           // n := output column (row of W)
     if constexpr (FMT == kFp8PerChannel) v *= reinterpret_cast<const float*>(scales)[n];
     y[(size_t)m * N + n] = __float2half(v);
   }
@@ -160,15 +165,15 @@ inline void launch_wq_gemm(int fmt, const void* w, const void* scales, const __h
 // INT4: s = fp16(max|w_group| / 7), q = clamp(rint(w / s), -8, 7), deq = fp16(q * s).
 inline void pack_w4(const std::vector<float>& W, int N, int K, std::vector<uint32_t>& packed,
                     std::vector<__half>& scales, std::vector<float>& deq) {
-  const int NG = K / 128;
+  const int NG = K / 128; // NG := scale groups per row
   scales.assign((size_t)NG * N, __float2half(1.f));
   deq.assign((size_t)N * K, 0.f);
-  std::vector<uint8_t> u((size_t)N * K);
+  std::vector<uint8_t> u((size_t)N * K); // u[i] := q + 8, the unsigned 4-bit code of weight i
   for (int n = 0; n < N; ++n)
     for (int gi = 0; gi < NG; ++gi) {
       float mx = 0;
       for (int k = 0; k < 128; ++k) mx = std::max(mx, std::fabs(W[(size_t)n * K + gi * 128 + k]));
-      const __half sh = __float2half(mx > 0 ? mx / 7.f : 1.f);
+      const __half sh = __float2half(mx > 0 ? mx / 7.f : 1.f); // sh := group scale (FP16, as stored)
       const float s = __half2float(sh);
       scales[(size_t)gi * N + n] = sh;
       for (int k = 0; k < 128; ++k) {
@@ -183,9 +188,10 @@ inline void pack_w4(const std::vector<float>& W, int N, int K, std::vector<uint3
     for (int kb = 0; kb < K / 64; ++kb)
       for (int l = 0; l < 32; ++l)
         for (int i = 0; i < 4; ++i) {
-          const int g = l / 4, t = l % 4, kbase = (kb * 4 + i) * 16;
+          const int g = l / 4, t = l % 4, kbase = (kb * 4 + i) * 16; // kbase := first k of k16 tile 4*kb+i
+          // (rows[j], cols[j]) := origin of a_j
           const int rows[4] = {g, g + 8, g, g + 8}, cols[4] = {2 * t, 2 * t, 2 * t + 8, 2 * t + 8};
-          uint32_t v = 0;
+          uint32_t v = 0; // v := packed word: 4 fragments x 2 nibbles
           for (int j = 0; j < 4; ++j) {
             const size_t e = (size_t)(rt * 16 + rows[j]) * K + kbase + cols[j];
             v |= (uint32_t)u[e] << (4 * j);           // a_j.lo -> nibble j
@@ -206,7 +212,7 @@ inline void pack_fp8(const std::vector<float>& W, int N, int K, std::vector<uint
   for (int n = 0; n < N; ++n) {
     float mx = 0;
     for (int k = 0; k < K; ++k) mx = std::max(mx, std::fabs(W[(size_t)n * K + k]));
-    const float s = mx > 0 ? mx / 448.f : 1.f;
+    const float s = mx > 0 ? mx / 448.f : 1.f; // s := per-row scale
     scales[n] = s;
     for (int k = 0; k < K; ++k) {
       const size_t i = (size_t)n * K + k;
@@ -220,7 +226,8 @@ inline void pack_fp8(const std::vector<float>& W, int N, int K, std::vector<uint
     for (int kb = 0; kb < K / 32; ++kb)
       for (int l = 0; l < 32; ++l)
         for (int i = 0; i < 2; ++i) {
-          const int g = l / 4, t = l % 4, kbase = (kb * 2 + i) * 16;
+          const int g = l / 4, t = l % 4, kbase = (kb * 2 + i) * 16; // kbase := first k of k16 tile 2*kb+i
+          // (rows[j], cols[j]) := origin of a_j
           const int rows[4] = {g, g + 8, g, g + 8}, cols[4] = {2 * t, 2 * t, 2 * t + 8, 2 * t + 8};
           for (int j = 0; j < 4; ++j)
             for (int e = 0; e < 2; ++e)

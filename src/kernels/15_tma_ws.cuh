@@ -24,6 +24,7 @@
 
 namespace k15 {
 constexpr int BM = 256, BN = 128, BK = 32, WM = 64, WN = 64, STAGES = 4;
+// CONSUMERS := mma warps, NT := + 1 producer warp
 constexpr int CONSUMERS = (BM / WM) * (BN / WN), NT = (CONSUMERS + 1) * 32;
 constexpr int A_STAGE = BM * BK, B_HALF = BK * 64, B_STAGE = 2 * B_HALF;       // halves
 constexpr int STAGE_BYTES = (A_STAGE + B_STAGE) * 2;                           // 24 KB
@@ -65,13 +66,13 @@ __global__ void __launch_bounds__(NT)
   // 1024-byte alignment: the 128B swizzle pattern is a function of address bits [4,10), so each box must start on a
   // 1024-byte boundary for "row" in the formula to be the row inside the box.
   uint8_t* base = reinterpret_cast<uint8_t*>((reinterpret_cast<uintptr_t>(smem_raw) + 1023) & ~uintptr_t(1023));
-  __half* As = reinterpret_cast<__half*>(base); // [STAGES][BM][BK]  (TMA 64B swizzle)
-  __half* Bs = As + STAGES * A_STAGE;           // [STAGES][2][BK][64] (TMA 128B swizzle)
-  uint64_t* full = reinterpret_cast<uint64_t*>(Bs + STAGES * B_STAGE);
-  uint64_t* empty = full + STAGES;
+  __half* As = reinterpret_cast<__half*>(base);                        // [STAGES][BM][BK]  (TMA 64B swizzle)
+  __half* Bs = As + STAGES * A_STAGE;                                  // [STAGES][2][BK][64] (TMA 128B swizzle)
+  uint64_t* full = reinterpret_cast<uint64_t*>(Bs + STAGES * B_STAGE); // full[s] := "slot s holds data" (TMA tx count)
+  uint64_t* empty = full + STAGES;                                     // empty[s] := "all consumers done with slot s"
 
-  const int tid = threadIdx.x, w = tid / 32, l = tid % 32;
-  const int bm = blockIdx.y, bn = blockIdx.x, numK = K / BK;
+  const int tid = threadIdx.x, w = tid / 32, l = tid % 32;   // w := warp id, l := lane id
+  const int bm = blockIdx.y, bn = blockIdx.x, numK = K / BK; // (bm, bn) := C tile, numK := number of K-tiles
   if (tid == 0) {
     for (int s = 0; s < STAGES; ++s) {
       mbar_init(&full[s], 1);
@@ -96,11 +97,12 @@ __global__ void __launch_bounds__(NT)
   }
   // -------------------------------------------------------------------------------------- consumer warps (0..7)
   constexpr int MI = WM / 16, NI = WN / 8;
+  // q := which ldmatrix matrix this lane addresses
   const int warp_m = w / (BN / WN), warp_n = w % (BN / WN), q = l >> 3;
-  float acc[MI][NI][4] = {};
+  float acc[MI][NI][4] = {}; // acc[mi][ni][0..3] := c0..c3 of m16n8 tile (mi, ni), FP32
   for (int kt = 0; kt < numK; ++kt) {
     const int s = kt % STAGES;
-    mbar_wait(&full[s], (kt / STAGES) & 1);
+    mbar_wait(&full[s], (kt / STAGES) & 1); // parity := how many times slot s has been filled, mod 2
     const __half* a = As + s * A_STAGE;
     const __half* b = Bs + s * B_STAGE;
     #pragma unroll
@@ -132,8 +134,8 @@ __global__ void __launch_bounds__(NT)
     for (int ni = 0; ni < NI; ++ni)
       #pragma unroll
       for (int h = 0; h < 2; ++h) {
-        const int row = bm * BM + warp_m * WM + mi * 16 + (l >> 2) + 8 * h;
-        const int col = bn * BN + warp_n * WN + ni * 8 + 2 * (l & 3);
+        const int row = bm * BM + warp_m * WM + mi * 16 + (l >> 2) + 8 * h; // row := global row of c[2h], c[2h+1]
+        const int col = bn * BN + warp_n * WN + ni * 8 + 2 * (l & 3);       // col := global col of c[2h]
         float2* cp = reinterpret_cast<float2*>(&C[(size_t)row * N + col]);
         float2 v = make_float2(alpha * acc[mi][ni][2 * h], alpha * acc[mi][ni][2 * h + 1]);
         if (beta != 0.f) {
@@ -165,7 +167,9 @@ inline EncodeFn encoder() {
 // Row-major [rows][cols] FP16 tensor, box (box_rows x box_cols).
 inline CUtensorMap make_map(const __half* p, int rows, int cols, int box_rows, int box_cols, CUtensorMapSwizzle sw) {
   CUtensorMap m;
+  // dims := {innermost, outer} extents; strides := bytes between rows (innermost stride is implicit)
   cuuint64_t dims[2] = {(cuuint64_t)cols, (cuuint64_t)rows}, strides[1] = {(cuuint64_t)cols * 2};
+  // box := TMA tile size, es := element strides
   cuuint32_t box[2] = {(cuuint32_t)box_cols, (cuuint32_t)box_rows}, es[2] = {1, 1};
   CUresult r = encoder()(&m, CU_TENSOR_MAP_DATA_TYPE_FLOAT16, 2, const_cast<__half*>(p), dims, strides, box, es,
                          CU_TENSOR_MAP_INTERLEAVE_NONE, sw, CU_TENSOR_MAP_L2_PROMOTION_L2_128B,

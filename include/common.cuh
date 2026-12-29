@@ -45,7 +45,7 @@ template <typename Kernel> inline bool opt_in_smem(Kernel kern, size_t bytes) {
 // Fixed seed => identical inputs on every run, so numbers are reproducible.
 // ---------------------------------------------------------------------------------------
 inline void fill_random(std::vector<float>& v, uint32_t seed) {
-  uint32_t s = seed ? seed : 1u;
+  uint32_t s = seed ? seed : 1u; // s := xorshift state (must be non-zero, else it stays 0 forever)
   for (auto& x : v) {
     s ^= s << 13;
     s ^= s >> 17;
@@ -56,7 +56,7 @@ inline void fill_random(std::vector<float>& v, uint32_t seed) {
 
 // FP32 -> FP16 conversion on the device (used to build the FP16 inputs of Part 2).
 __global__ void f32_to_f16_kernel(const float* in, __half* out, size_t n) {
-  size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x;
+  size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; // i := global element index, one thread per element
   if (i < n) out[i] = __float2half(in[i]);
 }
 
@@ -65,7 +65,7 @@ __global__ void f32_to_f16_kernel(const float* in, __half* out, size_t n) {
 // region by writing a buffer bigger than L2.
 // ---------------------------------------------------------------------------------------
 struct EventTimer {
-  cudaEvent_t a, b;
+  cudaEvent_t a, b; // a := start event, b := stop event
   EventTimer() {
     CUDA_CHECK(cudaEventCreate(&a));
     CUDA_CHECK(cudaEventCreate(&b));
@@ -110,7 +110,7 @@ struct CompareResult {
 };
 
 inline CompareResult compare(const std::vector<float>& x, const std::vector<float>& ref) {
-  double e = 0, m = 0;
+  double e = 0, m = 0; // e := max |x - ref| so far, m := max |ref| so far
   for (size_t i = 0; i < x.size(); ++i) {
     double d = std::fabs((double)x[i] - (double)ref[i]);
     track_max(e, d); // sticky NaN: a NaN anywhere makes the result NaN (-> FAIL)

@@ -12,9 +12,10 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--exe", default="build-sm120/layer"); ap.add_argument("--rounds", type=int, default=3)
 ap.add_argument("--out", default="results/layer_sweep.csv")
 a = ap.parse_args()
+# cfgs := (name, H, D, tokens per run, sequence lengths)
 cfgs = [("gpt2-medium-like (dm=1024, 16x64)", 16, 64, 8192, [512, 1024, 2048, 4096]),
         ("7B-class (dm=4096, 32x128)", 32, 128, 4096, [512, 1024, 2048])]
-acc = {}
+acc = {}  # acc[(name, H, D, S, B, impl)] := list of (ms, tflops, tokens/s), one per round
 for r in range(a.rounds):
     for name, H, D, tokens, Ss in cfgs:
         for S in Ss:

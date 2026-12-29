@@ -19,7 +19,7 @@ def run(s):
 
 def main():
     sms = int(sys.argv[1]) if len(sys.argv) > 1 else 26     # SM count (build-sm120/devquery); 26 on this GPU
-    res = {s: [] for s in SPLITS}; meta = {}
+    res = {s: [] for s in SPLITS}; meta = {}  # res[s] := GB/s per round, meta[s] := last RESULT
     for rnd in range(5):
         for s in SPLITS:
             r = run(s)

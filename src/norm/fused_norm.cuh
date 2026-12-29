@@ -26,8 +26,8 @@ __device__ __forceinline__ float block_reduce(float v, bool is_max, float* sm) {
     const float u = __shfl_xor_sync(0xffffffffu, v, o);
     v = is_max ? fmaxf(v, u) : v + u;
   }
-  const int w = threadIdx.x >> 5, l = threadIdx.x & 31;
-  __syncthreads(); // sm may still be read from the previous reduction
+  const int w = threadIdx.x >> 5, l = threadIdx.x & 31; // w := warp id, l := lane id
+  __syncthreads();                                      // sm may still be read from the previous reduction
   if (l == 0) sm[w] = v;
   __syncthreads();
   v = sm[0];
@@ -54,7 +54,7 @@ __device__ __forceinline__ uint4 f8_to_h8(const float (&f)[8]) {
 }
 // 8 floats -> 8 E4M3 bytes (round to nearest even, saturate to +-448)
 __device__ __forceinline__ uint2 f8_to_e4m3x8(const float (&f)[8]) {
-  uint32_t w[2];
+  uint32_t w[2]; // w := 8 E4M3 bytes packed in two words
   #pragma unroll
   for (int i = 0; i < 2; ++i) {
     const uint32_t lo = __nv_cvt_float2_to_fp8x2(make_float2(f[4 * i], f[4 * i + 1]), __NV_SATFINITE, __NV_E4M3);
@@ -70,16 +70,16 @@ __global__ void __launch_bounds__(kNormThreads)
     fused_add_rmsnorm_fp8_kernel(const __half* __restrict__ x, const __half* __restrict__ res,
                                  const __half* __restrict__ gamma, __half* __restrict__ h_out,
                                  uint8_t* __restrict__ y_out, float* __restrict__ scale_out, int H, float eps) {
-  __shared__ float sm[kNormThreads / 32];
-  const size_t row = blockIdx.x;
-  const int nchunk = H / 8;
-  const uint4* xr = reinterpret_cast<const uint4*>(x + row * H);
+  __shared__ float sm[kNormThreads / 32]; // sm[w] := warp w's partial of the current block reduction
+  const size_t row = blockIdx.x;          // row := token handled by this block
+  const int nchunk = H / 8;               // nchunk := 16-byte chunks per row
+  const uint4* xr = reinterpret_cast<const uint4*>(x + row * H); // xr / rr := row of x / residual as 16 B chunks
   const uint4* rr = reinterpret_cast<const uint4*>(res + row * H);
-  float v[CPT][8];
-  float ss = 0.f;
+  float v[CPT][8]; // v[c] := my c-th chunk: h, then y, then y / scale (registers only)
+  float ss = 0.f;  // ss := this thread's partial sum of h^2
   #pragma unroll
   for (int c = 0; c < CPT; ++c) {
-    const int ch = threadIdx.x + c * kNormThreads;
+    const int ch = threadIdx.x + c * kNormThreads; // ch := chunk index in the row
     if (ch < nchunk) {
       float a[8], b[8];
       h8_to_f8(xr[ch], a);
@@ -96,8 +96,8 @@ __global__ void __launch_bounds__(kNormThreads)
       for (int e = 0; e < 8; ++e) v[c][e] = 0.f;
     }
   }
-  const float rstd = rsqrtf(block_reduce(ss, false, sm) / H + eps);
-  float amax = 0.f;
+  const float rstd = rsqrtf(block_reduce(ss, false, sm) / H + eps); // rstd := 1 / RMS(h)
+  float amax = 0.f;                                                 // amax := max |y| (thread, then block)
   #pragma unroll
   for (int c = 0; c < CPT; ++c) {
     const int ch = threadIdx.x + c * kNormThreads;
@@ -112,7 +112,7 @@ __global__ void __launch_bounds__(kNormThreads)
     }
   }
   amax = block_reduce(amax, true, sm);
-  const float scale = amax > 0.f ? amax / 448.f : 1.f, inv = 1.f / scale;
+  const float scale = amax > 0.f ? amax / 448.f : 1.f, inv = 1.f / scale; // scale := per-token FP8 scale
   if (threadIdx.x == 0) scale_out[row] = scale;
   #pragma unroll
   for (int c = 0; c < CPT; ++c) {
@@ -141,10 +141,10 @@ template <int CPT>
 __global__ void __launch_bounds__(kNormThreads)
     rmsnorm_kernel(const __half* __restrict__ h, const __half* __restrict__ gamma, __half* __restrict__ y, int H,
                    float eps) {
-  __shared__ float sm[kNormThreads / 32];
+  __shared__ float sm[kNormThreads / 32]; // sm[w] := warp w's partial of the block reduction
   const size_t row = blockIdx.x;
   const int nchunk = H / 8;
-  float v[CPT][8];
+  float v[CPT][8]; // v[c] := my c-th chunk of h, then y
   float ss = 0.f;
   #pragma unroll
   for (int c = 0; c < CPT; ++c) {
@@ -171,10 +171,10 @@ __global__ void __launch_bounds__(kNormThreads)
 template <int CPT>
 __global__ void __launch_bounds__(kNormThreads)
     quant_fp8_kernel(const __half* __restrict__ y, uint8_t* __restrict__ q, float* __restrict__ scale_out, int H) {
-  __shared__ float sm[kNormThreads / 32];
+  __shared__ float sm[kNormThreads / 32]; // sm[w] := warp w's partial of the block reduction
   const size_t row = blockIdx.x;
   const int nchunk = H / 8;
-  float v[CPT][8];
+  float v[CPT][8]; // v[c] := my c-th chunk of y
   float amax = 0.f;
   #pragma unroll
   for (int c = 0; c < CPT; ++c) {
@@ -220,7 +220,7 @@ inline void launch_fused_norm(const __half* x, const __half* res, const __half* 
 }
 inline void launch_unfused_norm(const __half* x, const __half* res, const __half* gamma, __half* h, __half* ytmp,
                                 uint8_t* y, float* scale, int T, int H, float eps, int num_sms, cudaStream_t s = 0) {
-  const size_t nchunk = (size_t)T * H / 8;
+  const size_t nchunk = (size_t)T * H / 8; // nchunk := 16-byte chunks in the whole [T, H] tensor
   add_kernel<<<(unsigned)std::min<size_t>(cdiv((int)std::min<size_t>(nchunk, 1u << 30), 256), (size_t)num_sms * 16),
                256, 0, s>>>(x, res, h, nchunk);
   NORM_DISPATCH(rmsnorm_kernel, H, <<<T, kNormThreads, 0, s>>>(h, gamma, ytmp, H, eps));

@@ -40,8 +40,8 @@ __device__ __forceinline__ void mbar_wait(uint64_t* b, uint32_t phase) {
 
 // ---- 1 + 2: bulk 1-D copy completing on an mbarrier ----
 __global__ void bulk_probe(const int4* src, int4* dst, int bytes) {
-  __shared__ __align__(128) int4 buf[256];
-  __shared__ __align__(8) uint64_t bar;
+  __shared__ __align__(128) int4 buf[256]; // buf := destination of the bulk copy (4 KB)
+  __shared__ __align__(8) uint64_t bar;    // bar := mbarrier completed by the copy's tx bytes
   if (threadIdx.x == 0) {
     mbar_init(&bar, 1);
     mbar_expect_tx(&bar, bytes);
@@ -57,8 +57,8 @@ __global__ void bulk_probe(const int4* src, int4* dst, int bytes) {
 
 // ---- 3: TMA 2-D tile load ----
 __global__ void tma_probe(const __grid_constant__ CUtensorMap map, uint16_t* dst, int box_elems, int c0, int c1) {
-  __shared__ __align__(1024) uint16_t buf[64 * 64];
-  __shared__ __align__(8) uint64_t bar;
+  __shared__ __align__(1024) uint16_t buf[64 * 64]; // buf := TMA box destination (1024-B aligned for swizzle)
+  __shared__ __align__(8) uint64_t bar;             // bar := mbarrier completed by the TMA's tx bytes
   if (threadIdx.x == 0) {
     mbar_init(&bar, 1);
     mbar_expect_tx(&bar, box_elems * 2);
@@ -109,7 +109,7 @@ using EncodeFn = CUresult (*)(CUtensorMap*, CUtensorMapDataType, cuuint32_t, voi
 // Load a (box_rows x box_cols) FP16 box at (row 8, col 0) of a 64 x 64 matrix whose element (r, c) = 64r + c.
 // Returns, for every smem chunk slot, which (row, chunk) landed there; checks it against chunk ^ ((row >> sh) & mask).
 static bool test_tma(EncodeFn enc, CUtensorMapSwizzle sw, int box_cols, int sh, int mask, const char* label) {
-  const int R = 64, Cn = 64, box_rows = 16;
+  const int R = 64, Cn = 64, box_rows = 16; // R x Cn := global matrix, box_rows := rows per box
   std::vector<uint16_t> h(R * Cn);
   for (int i = 0; i < R * Cn; ++i) h[i] = (uint16_t)i;
   uint16_t *g, *d;
@@ -146,7 +146,7 @@ static bool test_tma(EncodeFn enc, CUtensorMapSwizzle sw, int box_cols, int sh, 
 }
 
 static bool test_cluster() {
-  int maxc = 0;
+  int maxc = 0; // maxc := largest cluster size the driver allows
   cudaLaunchConfig_t cfg = {};
   cfg.gridDim = dim3(2);
   cfg.blockDim = dim3(32);

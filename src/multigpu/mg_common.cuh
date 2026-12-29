@@ -20,9 +20,9 @@
 // all ranks by the same host thread inside ncclGroupStart/End, which NCCL requires so that the per-GPU calls do not
 // block each other.
 struct MultiGpu {
-  int n = 0;
-  std::vector<int> dev;
-  std::vector<ncclComm_t> comm;
+  int n = 0;                    // n := number of GPUs (= ranks)
+  std::vector<int> dev;         // dev[r] := CUDA device of rank r
+  std::vector<ncclComm_t> comm; // comm[r] := NCCL communicator of rank r
   explicit MultiGpu(int want) {
     int count = 0;
     CUDA_CHECK(cudaGetDeviceCount(&count));

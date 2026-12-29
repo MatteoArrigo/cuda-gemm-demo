@@ -21,6 +21,7 @@ template <typename T> __global__ void fill_kernel(T* p, size_t n, int rank) {
 }
 template <typename T> __global__ void verify_kernel(const T* p, size_t n, int nranks, unsigned long long* bad) {
   for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n; i += (size_t)gridDim.x * blockDim.x) {
+    // want := sum over ranks of (i % 7) + rank
     const float want = (float)(nranks * (i % 7) + nranks * (nranks - 1) / 2);
     if ((float)p[i] != want) atomicAdd(bad, 1ull);
   }
@@ -30,10 +31,10 @@ template <typename T>
 static void run(MultiGpu& mg, ncclDataType_t dt, const char* dname, size_t min_b, size_t max_b, int iters, int warmup,
                 bool check) {
   const int n = mg.n;
-  std::vector<T*> sbuf(n), rbuf(n);
-  std::vector<cudaStream_t> st(n);
-  std::vector<unsigned long long*> bad(n);
-  std::vector<cudaEvent_t> e0(n), e1(n);
+  std::vector<T*> sbuf(n), rbuf(n);        // sbuf[r] / rbuf[r] := send / receive buffer of rank r
+  std::vector<cudaStream_t> st(n);         // st[r] := stream of rank r
+  std::vector<unsigned long long*> bad(n); // bad[r] := device counter of wrong elements
+  std::vector<cudaEvent_t> e0(n), e1(n);   // e0 / e1 := start / end of the timed loop, per rank
   for (int r = 0; r < n; ++r) {
     mg.set(r);
     CUDA_CHECK(cudaMalloc(&sbuf[r], max_b));
@@ -57,8 +58,8 @@ static void run(MultiGpu& mg, ncclDataType_t dt, const char* dname, size_t min_b
   };
   sync();
   for (size_t bytes = min_b; bytes <= max_b; bytes *= 2) {
-    const size_t count = bytes / sizeof(T);
-    unsigned long long errors = 0;
+    const size_t count = bytes / sizeof(T); // count := elements per all-reduce
+    unsigned long long errors = 0;          // errors := wrong elements over all ranks
     if (check) {
       for (int r = 0; r < n; ++r) {
         mg.set(r);
@@ -89,7 +90,7 @@ static void run(MultiGpu& mg, ncclDataType_t dt, const char* dname, size_t min_b
       CUDA_CHECK(cudaEventRecord(e1[r], st[r]));
     }
     sync();
-    float worst = 0;
+    float worst = 0; // worst := slowest rank's loop time (ms)
     for (int r = 0; r < n; ++r) {
       float ms;
       CUDA_CHECK(cudaEventElapsedTime(&ms, e0[r], e1[r]));

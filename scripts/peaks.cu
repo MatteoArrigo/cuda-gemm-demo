@@ -18,7 +18,7 @@
 
 // 16 independent FMA chains per thread hide the 4-cycle FFMA latency.
 __global__ void ffma_kernel(float* out, int iters, float a, float b) {
-  float x[16];
+  float x[16]; // x[i] := i-th independent FMA chain
   for (int i = 0; i < 16; ++i) x[i] = threadIdx.x * 0.001f + i;
   for (int it = 0; it < iters; ++it)
     #pragma unroll
@@ -30,8 +30,8 @@ __global__ void ffma_kernel(float* out, int iters, float a, float b) {
 
 // 8 independent accumulator tiles per warp, operands stay in registers: pure Tensor Core issue.
 __global__ void mma_kernel(float* out, int iters) {
-  uint32_t a[4], b[2];
-  float c[8][4] = {};
+  uint32_t a[4], b[2]; // a, b := dummy fp16 operands (never change: pure MMA throughput)
+  float c[8][4] = {};  // c := 8 independent accumulators, to fill the MMA pipeline
   for (int i = 0; i < 4; ++i) a[i] = 0x3c003c00u + threadIdx.x;
   for (int i = 0; i < 2; ++i) b[i] = 0x3c003c00u;
   for (int it = 0; it < iters; ++it)
@@ -79,7 +79,7 @@ int main() {
   {
     int iters = 20000, threads = 256, blocks = sms * 4;
     float ms = time_ms([&] { mma_kernel<<<blocks, threads>>>(d, iters); }, 5);
-    double flops = 4096.0 * 8 * iters * (threads / 32.0) * blocks;
+    double flops = 4096.0 * 8 * iters * (threads / 32.0) * blocks; // m16n8k16 = 4096 flop per mma
     printf("PEAK fp16_mma_f32acc_tflops=%.3f\n", flops / (ms * 1e-3) / 1e12);
   }
   // ---- DRAM bandwidth: copy 1 GiB -> 1 GiB (reads + writes counted)
@@ -90,7 +90,7 @@ int main() {
     CK(cudaMalloc(&t, bytes));
     cudaMemset(s, 1, bytes);
     cudaMemset(t, 0, bytes);
-    size_t n = bytes / 16;
+    size_t n = bytes / 16; // n := float4 elements copied
     float ms = time_ms([&] { copy_kernel<<<sms * 16, 256>>>(s, t, n); }, 10);
     printf("PEAK dram_copy_GBps=%.1f\n", 2.0 * bytes / (ms * 1e-3) / 1e9);
   }

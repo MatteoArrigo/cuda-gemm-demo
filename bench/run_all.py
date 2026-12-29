@@ -15,13 +15,14 @@ Methodology (also documented in the README):
 """
 import argparse, csv, datetime, os, re, statistics, subprocess, sys, threading
 
-FP32_KERNELS = [0, 1, 2, 3, 4, 5, 6, 7, 8]
-FP16_KERNELS = [100, 101, 9, 10, 14, 15]
+FP32_KERNELS = [0, 1, 2, 3, 4, 5, 6, 7, 8]  # kernel ids of ./gemm (0 = cuBLAS SGEMM)
+FP16_KERNELS = [100, 101, 9, 10, 14, 15]  # 100 = cuBLAS FP16, 101 = CUTLASS
 SQUARE = [512, 1024, 2048, 4096, 8192]
-LLM = [(4096, 11008, 4096), (4096, 4096, 11008), (2048, 8192, 8192)]
+LLM = [(4096, 11008, 4096), (4096, 4096, 11008), (2048, 8192, 8192)]  # (M, N, K) of LLM-like GEMMs
 SLOW_MAX_SIZE = {1: 4096, 2: 4096}      # naive / coalesced skip 8192 and LLM shapes (hours otherwise)
 
 
+# sh(cmd) := stdout of a shell command
 def sh(cmd):
     return subprocess.run(cmd, shell=True, capture_output=True, text=True).stdout.strip()
 
@@ -48,6 +49,7 @@ class ClockSampler(threading.Thread):
     def close(self): self.proc.terminate()
 
 
+# run_gemm := one ./gemm run, its RESULT line as a dict
 def run_gemm(exe, kid, M, N, K, reps, warmup, check, flush):
     cmd = [exe, "--kernel", str(kid), "--m", str(M), "--n", str(N), "--k", str(K),
            "--reps", str(reps), "--warmup", str(warmup)]
@@ -74,6 +76,7 @@ def main():
     ap.add_argument("--out", default="")
     a = ap.parse_args()
 
+    # kernels := ids to run, shapes := (M, N, K) list
     kernels = [int(x) for x in a.kernels.split(",")] if a.kernels else FP32_KERNELS + FP16_KERNELS
     shapes = [(s, s, s) for s in ([int(x) for x in a.sizes.split(",")] if a.sizes else SQUARE)]
     if not a.sizes and not a.no_llm: shapes += LLM
@@ -85,7 +88,7 @@ def main():
     nvcc = re.search(r"release ([\d.]+)", sh("/usr/local/cuda-12.8/bin/nvcc --version || nvcc --version")).group(1)
     cuda_drv = re.search(r"CUDA Version: ([\d.]+)", sh("nvidia-smi")).group(1)
     date = datetime.date.today().isoformat()
-    tag = re.sub(r"[^A-Za-z0-9]+", "_", gpu).strip("_")
+    tag = re.sub(r"[^A-Za-z0-9]+", "_", gpu).strip("_")  # tag := GPU name usable in a file name
     out = a.out or f"results/{tag}_{date}.csv"
     os.makedirs(os.path.dirname(out), exist_ok=True)
 
@@ -94,7 +97,7 @@ def main():
     for (M, N, K) in shapes:
         # 1. correctness pass (beta=0.5, --check): gates each kernel and sizes its timing budget. Its timing is
         #    not used, because beta != 0 adds a read of C that the timed rounds (beta = 0) do not have.
-        pts = {}
+        pts = {}  # pts[kid] := per-kernel state of this shape (check result, collected timings)
         for kid in kernels:
             if kid in SLOW_MAX_SIZE and max(M, N, K) > SLOW_MAX_SIZE[kid]:
                 continue
@@ -122,8 +125,8 @@ def main():
                 st["clk"].append(clk); st["pow"].append(pw); st["tmp"].append(tmp)
                 print(f"[{M}x{N}x{K} r{rnd}] k{kid:<5} {st['name']:<20} {float(r['tflops']):7.2f} TFLOPS  sm={clk:.0f}MHz {pw:.0f}W {tmp:.0f}C", flush=True)
         for kid, st in pts.items():
-            med = statistics.median(st["med"]) if st["med"] else float("nan")
-            best = min(st["min"]) if st["min"] else float("nan")
+            med = statistics.median(st["med"]) if st["med"] else float("nan")  # med := median over rounds
+            best = min(st["min"]) if st["min"] else float("nan")  # best := fastest single launch
             rows.append(dict(
                 gpu=gpu, driver=driver, cuda_toolkit=nvcc, cuda_driver_api=cuda_drv, date=date, max_sm_clock_mhz=maxclk,
                 kernel_id=kid, kernel=st["name"], dtype=st["dtype"], M=M, N=N, K=K,
@@ -137,6 +140,7 @@ def main():
                 temp_c_max=f"{max(st['tmp']):.0f}" if st["tmp"] else ""))
     sampler.close()
     # % of cuBLAS (same precision): fp32 kernels vs kernel 0, fp16 kernels vs kernel 100
+    # base[(dtype, M, N, K)] := cuBLAS median time of that shape
     base = {(r["dtype"], r["M"], r["N"], r["K"]): float(r["median_ms"]) for r in rows if r["kernel_id"] in (0, 100) and r["median_ms"] != "nan"}
     for r in rows:
         b = base.get((r["dtype"], r["M"], r["N"], r["K"]))

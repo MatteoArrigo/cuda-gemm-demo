@@ -24,15 +24,15 @@ __global__ void e4m3_to_half(const uint8_t* in, __half* out, size_t n) {
 __global__ void e4m3_to_half_T(const uint8_t* bt, __half* b, int N, int K) {
   size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x;
   if (i < (size_t)N * K) {
-    int n = i / K, k = i % K;
+    int n = i / K, k = i % K; // (n, k) := position of element i in Bt [N][K]
     __half_raw h = __nv_cvt_fp8_to_halfraw(bt[i], __NV_E4M3);
     b[(size_t)k * N + n] = *reinterpret_cast<__half*>(&h);
   }
 }
 // FP8 mma ceiling: register-only loop, same method as scripts/peaks.cu
 __global__ void mma8_kernel(float* out, int iters) {
-  uint32_t a[4], b[2];
-  float c[8][4] = {};
+  uint32_t a[4], b[2]; // a, b := dummy fp8 operands (never change: pure MMA throughput)
+  float c[8][4] = {};  // c := 8 independent accumulators, to fill the MMA pipeline
   for (int i = 0; i < 4; ++i) a[i] = 0x38383838u + threadIdx.x;
   for (int i = 0; i < 2; ++i) b[i] = 0x38383838u;
   for (int it = 0; it < iters; ++it)
@@ -68,15 +68,15 @@ int main(int argc, char** argv) {
     printf("RESULT status=SKIP (needs M%%256 N%%128 K%%64)\n");
     return 0;
   }
-  const size_t nA = (size_t)M * K, nB = (size_t)N * K, nC = (size_t)M * N;
+  const size_t nA = (size_t)M * K, nB = (size_t)N * K, nC = (size_t)M * N; // element counts of A, Bt, C
   std::vector<float> hA(nA), hB(nB);
   fill_random(hA, 21);
   fill_random(hB, 22);
-  float* d32;
+  float* d32; // d32 := FP32 staging buffer for the uploads
   CUDA_CHECK(cudaMalloc(&d32, std::max(nA, nB) * 4));
   uint8_t *dA8, *dB8;
   __half *dA16, *dB16;
-  float *dC8, *dC16;
+  float *dC8, *dC16; // dC8 := FP8 kernel output, dC16 := FP16 reference / kernel-10 output
   CUDA_CHECK(cudaMalloc(&dA8, nA));
   CUDA_CHECK(cudaMalloc(&dB8, nB));
   CUDA_CHECK(cudaMalloc(&dA16, nA * 2));
@@ -107,7 +107,7 @@ int main(int argc, char** argv) {
   std::vector<__half> a16(nA), b16(nB);
   CUDA_CHECK(cudaMemcpy(a16.data(), dA16, nA * 2, cudaMemcpyDeviceToHost));
   CUDA_CHECK(cudaMemcpy(b16.data(), dB16, nB * 2, cudaMemcpyDeviceToHost));
-  uint32_t st = 5u;
+  uint32_t st = 5u; // st := xorshift state picking the sampled (i, j)
   double e = 0, m = 0;
   for (int s = 0; s < 512; ++s) {
     st ^= st << 13;
@@ -130,7 +130,7 @@ int main(int argc, char** argv) {
 
   // timing (interleaved, same process): FP8 kernel 13, FP16 kernel 10, cuBLAS FP16
   EventTimer t;
-  std::vector<float> t8, t16, tb;
+  std::vector<float> t8, t16, tb; // t8 / t16 / tb := times of FP8 k13, FP16 k10, cuBLAS FP16
   for (int i = 0; i < 5 + reps; ++i) {
     t.start();
     launch_k13(dA8, dB8, dC8, M, N, K, alpha);
@@ -150,13 +150,13 @@ int main(int argc, char** argv) {
   const double fl = 2.0 * M * N * K;
   float* d;
   CUDA_CHECK(cudaMalloc(&d, 4096));
-  int iters = 20000, sms;
+  int iters = 20000, sms; // iters := MMA loop trips, sms := SM count
   cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, 0);
   mma8_kernel<<<sms * 4, 256>>>(d, 100);
   CUDA_CHECK(cudaDeviceSynchronize());
   t.start();
   mma8_kernel<<<sms * 4, 256>>>(d, iters);
-  float pm = t.stop();
+  float pm = t.stop();                                                    // pm := time of the MMA-ceiling kernel (ms)
   double peak8 = 8192.0 * 8 * iters * 8.0 * sms * 4 / (pm * 1e-3) / 1e12; // m16n8k32 = 16*8*32*2 = 8192 flop per mma
   printf("RESULT M=%d N=%d K=%d status=%s rel_err_vs_cublas_fp16=%.3e cpu_rel_err=%.3e tol=%.3e fp8_tflops=%.3f "
          "fp16_k10_tflops=%.3f cublas_fp16_tflops=%.3f fp8_vs_fp16_k10=%.2f fp8_mma_ceiling_tflops=%.1f\n",

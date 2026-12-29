@@ -50,7 +50,7 @@ static double gelu_d(double x) { return 0.5 * x * (1.0 + std::tanh(0.79788456080
 struct Rank {
   cudaStream_t cs, ms, hs; // compute stream, comm stream, high-priority comm stream
   cublasHandle_t cb;
-  __half *X, *W1, *W2, *Z, *Y;
+  __half *X, *W1, *W2, *Z, *Y; // X [M][H], W1 slice [H][F/p], W2 slice [F/p][H], Z [M][F/p], Y [M][H]
   std::vector<cudaEvent_t> ev; // generic pool
 };
 
@@ -88,7 +88,7 @@ int main(int argc, char** argv) {
     while (std::getline(ss, t, ',')) chunk_list.push_back(atoi(t.c_str()));
   }
   MultiGpu mg(ngpus);
-  const int p = mg.n, Fp = F / p;
+  const int p = mg.n, Fp = F / p; // p := ranks, Fp := hidden columns per rank
   if (F % p || M % 64) {
     fprintf(stderr, "need F %% ngpus == 0 and M %% 64 == 0\n");
     return 2;
@@ -144,7 +144,7 @@ int main(int argc, char** argv) {
 
   // ---- single-GPU reference on GPU 0 (full weights) ----
   mg.set(0);
-  __half *sW1, *sW2, *sZ, *sY;
+  __half *sW1, *sW2, *sZ, *sY; // full-size buffers of the single-GPU reference
   CUDA_CHECK(cudaMalloc(&sW1, (size_t)H * F * 2));
   CUDA_CHECK(cudaMalloc(&sW2, (size_t)F * H * 2));
   CUDA_CHECK(cudaMalloc(&sZ, (size_t)M * F * 2));
@@ -161,9 +161,9 @@ int main(int argc, char** argv) {
 
   // ---- the TP step; C chunks along M for the row-parallel GEMM + all-reduce; overlap or not ----
   // events per rank: ev[0] start, ev[1] after gemm1+gelu, ev[2] end; chunk c: ev[4+4c..] = gemm start/end, ar start/end
-  auto tp = [&](int C, int ovmode) { // 0 serial, 1 overlap, 2 overlap_hp
-    const bool overlap = ovmode != 0;
-    const int mc = M / C;
+  auto tp = [&](int C, int ovmode) {  // 0 serial, 1 overlap, 2 overlap_hp
+    const bool overlap = ovmode != 0; // overlap := all-reduce on a separate stream
+    const int mc = M / C;             // mc := rows per chunk
     for (int r = 0; r < p; ++r) {
       mg.set(r);
       Rank& k = R[r];
@@ -185,7 +185,7 @@ int main(int argc, char** argv) {
       for (int r = 0; r < p; ++r) {
         mg.set(r);
         Rank& k = R[r];
-        cudaStream_t s = !overlap ? k.cs : ovmode == 2 ? k.hs : k.ms;
+        cudaStream_t s = !overlap ? k.cs : ovmode == 2 ? k.hs : k.ms; // s := stream of the all-reduce
         CUDA_CHECK(cudaEventRecord(k.ev[6 + 4 * c], s));
         NCCL_CHECK(ncclAllReduce(k.Y + (size_t)c * mc * H, k.Y + (size_t)c * mc * H, (size_t)mc * H, ncclHalf, ncclSum,
                                  mg.comm[r], s));
@@ -215,12 +215,12 @@ int main(int argc, char** argv) {
 
   // ---- correctness ----
   const char* status = "NOCHECK";
-  double err_single = -1, err_cpu = -1;
+  double err_single = -1, err_cpu = -1; // err_single := TP vs 1 GPU, err_cpu := TP vs FP64 CPU
   if (check) {
     single();
     tp(1, 0);
     sync_all();
-    std::vector<__half> ys((size_t)M * H), yt((size_t)M * H);
+    std::vector<__half> ys((size_t)M * H), yt((size_t)M * H); // ys := single-GPU Y, yt := a rank's TP Y
     mg.set(0);
     CUDA_CHECK(cudaMemcpy(ys.data(), sY, ys.size() * 2, cudaMemcpyDeviceToHost));
     double e = 0, m = 0;
@@ -235,10 +235,10 @@ int main(int argc, char** argv) {
     err_single = e / m;
     mg.set(0);
     CUDA_CHECK(cudaMemcpy(yt.data(), R[0].Y, yt.size() * 2, cudaMemcpyDeviceToHost));
-    double e2 = 0, m2 = 0;
-    std::vector<double> z(F);
+    double e2 = 0, m2 = 0;    // e2 := max |err|, m2 := max |ref|
+    std::vector<double> z(F); // z := FP64 GELU(X W1) row i
     for (int t = 0; t < 16; ++t) {
-      const int i = (int)((uint64_t)t * 2654435761u % (uint64_t)M);
+      const int i = (int)((uint64_t)t * 2654435761u % (uint64_t)M); // i := sampled row (Knuth hash)
       for (int f = 0; f < F; ++f) {
         double a = 0;
         for (int h = 0; h < H; ++h)
@@ -268,7 +268,7 @@ int main(int argc, char** argv) {
   struct Cfg {
     int C, ov;
     const char* name;
-    std::vector<double> tt, t1, t2, tar, t1n, t2n, tarn;
+    std::vector<double> tt, t1, t2, tar, t1n, t2n, tarn; // per-round times: total, gemm1, gemm2, allreduce (max / min)
   };
   std::vector<Cfg> cfgs;
   cfgs.push_back({0, 0, "single"});
@@ -299,12 +299,12 @@ int main(int argc, char** argv) {
       tp(g.C, g.ov);
       sync_all();
       if (it < warmup) continue;
-      double tot = 0, g1 = 0, g2 = 0, ar = 0, g1n = 1e30, g2n = 1e30, arn = 1e30;
+      double tot = 0, g1 = 0, g2 = 0, ar = 0, g1n = 1e30, g2n = 1e30, arn = 1e30; // maxima / minima over ranks
       for (int r = 0; r < p; ++r) {
         Rank& k = R[r];
         tot = std::max(tot, el(k.ev[0], k.ev[2]));
         g1 = std::max(g1, el(k.ev[0], k.ev[1]));
-        double gs = 0, as = 0;
+        double gs = 0, as = 0; // gs / as := sum of this rank's gemm2 / all-reduce chunk spans
         for (int c = 0; c < g.C; ++c) {
           gs += el(k.ev[4 + 4 * c], k.ev[5 + 4 * c]);
           as += el(k.ev[6 + 4 * c], k.ev[7 + 4 * c]);
@@ -330,15 +330,15 @@ int main(int argc, char** argv) {
     for (size_t i = 0; i < num.size() && i < den.size(); ++i) q.push_back(num[i] / den[i]);
     return med(q);
   };
-  const Cfg& sg = cfgs[0];
+  const Cfg& sg = cfgs[0]; // sg := the single-GPU configuration
   printf("RESULT mode=single ngpus=1 M=%d H=%d F=%d chunks=1 total_ms=%.3f tflops=%.2f\n", M, H, F, med(sg.tt),
          flops / (med(sg.tt) * 1e-3) / 1e12);
-  double best_ms = 1e30;
+  double best_ms = 1e30; // best_ms := fastest overlap configuration
   int best_c = 1, best_ov = 1;
   for (const Cfg& g : cfgs) {
     if (g.C == 0) continue;
     const double T = med(g.tt);
-    double vs_serial = 0;
+    double vs_serial = 0; // vs_serial := paired ratio serial_C / this (overlap modes only)
     if (g.ov)
       for (const Cfg& h : cfgs)
         if (h.C == g.C && h.ov == 0) vs_serial = paired(h.tt, g.tt);

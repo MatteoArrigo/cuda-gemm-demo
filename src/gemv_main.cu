@@ -43,7 +43,7 @@ int main(int argc, char** argv) {
       return 2;
     }
   }
-  const int fmt = impl == "w4" ? kW4G128 : impl == "fp8" ? kFp8PerChannel : -1;
+  const int fmt = impl == "w4" ? kW4G128 : impl == "fp8" ? kFp8PerChannel : -1; // fmt := weight format, -1 = cuBLAS
   if (fmt < 0 && impl != "cublas") {
     fprintf(stderr, "--impl must be w4, fp8 or cublas\n");
     return 2;
@@ -64,12 +64,12 @@ int main(int argc, char** argv) {
   for (size_t i = 0; i < X.size(); ++i) X16[i] = __float2half(X[i]);
 
   // Quantise + pack (offline in a real system: not timed).
-  std::vector<uint32_t> pw4;
-  std::vector<uint8_t> pf8;
-  std::vector<__half> s4;
-  std::vector<float> s8, wref;
+  std::vector<uint32_t> pw4;   // pw4 := packed INT4 weights
+  std::vector<uint8_t> pf8;    // pf8 := packed FP8 weights
+  std::vector<__half> s4;      // s4 := INT4 group scales [K/128][N]
+  std::vector<float> s8, wref; // s8 := FP8 row scales, wref := weights as the kernel sees them
   void *dW = nullptr, *dS = nullptr;
-  size_t wbytes = 0, sbytes = 0;
+  size_t wbytes = 0, sbytes = 0; // wbytes / sbytes := device bytes of weights / scales
   if (fmt == kW4G128) {
     pack_w4(W, N, K, pw4, s4, wref);
     wbytes = pw4.size() * 4;
@@ -108,7 +108,7 @@ int main(int argc, char** argv) {
   };
 
   const char* status = "NOCHECK";
-  double rel = -1, qerr = -1;
+  double rel = -1, qerr = -1; // rel := kernel error, qerr := quantisation error
   const double tol = std::ldexp(1.0, -11) + 16.0 * std::sqrt((double)K) * std::ldexp(1.0, -24);
   if (check) {
     CUDA_CHECK(cudaMemset(dY, 0xff, (size_t)M * N * 2)); // NaN pattern: unwritten outputs fail
@@ -116,14 +116,14 @@ int main(int argc, char** argv) {
     CUDA_CHECK(cudaDeviceSynchronize());
     std::vector<__half> got((size_t)M * N);
     CUDA_CHECK(cudaMemcpy(got.data(), dY, got.size() * 2, cudaMemcpyDeviceToHost));
-    double e = 0, m = 0, qe = 0, qm = 0;
+    double e = 0, m = 0, qe = 0, qm = 0; // (e, m) / (qe, qm) := max |err| / max |ref| for rel / qerr
     for (int n = 0; n < N; ++n) {
-      const float* wq = fmt >= 0 ? &wref[(size_t)n * K] : nullptr;
-      const float* wo = &W[(size_t)n * K];
-      const double sc = fmt == kFp8PerChannel ? (double)s8[n] : 1.0;
+      const float* wq = fmt >= 0 ? &wref[(size_t)n * K] : nullptr;   // wq := dequantised row n (null for cuBLAS)
+      const float* wo = &W[(size_t)n * K];                           // wo := original FP16 row n
+      const double sc = fmt == kFp8PerChannel ? (double)s8[n] : 1.0; // sc := row scale still to apply (FP8 only)
       for (int mm = 0; mm < M; ++mm) {
         const float* xr = &X[(size_t)mm * K];
-        double yq = 0, yo = 0;
+        double yq = 0, yo = 0; // yq := Y with dequantised W, yo := Y with original W (FP64)
         for (int k = 0; k < K; ++k) {
           yo += (double)wo[k] * xr[k];
           if (wq) yq += (double)wq[k] * xr[k];
@@ -145,7 +145,7 @@ int main(int argc, char** argv) {
 
   cudaDeviceProp prop;
   CUDA_CHECK(cudaGetDeviceProperties(&prop, 0));
-  const size_t flush_bytes = std::max<size_t>(4 * (size_t)prop.l2CacheSize, 64u << 20);
+  const size_t flush_bytes = std::max<size_t>(4 * (size_t)prop.l2CacheSize, 64u << 20); // flush_bytes := 4 x L2
   char* dF = nullptr;
   if (flush) CUDA_CHECK(cudaMalloc(&dF, flush_bytes));
   EventTimer timer;
