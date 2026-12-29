@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>CUDA kernels on graph paper</title>
+<meta name="claude:search" content="Interactive to-scale diagrams of CUDA Tensor Core kernels: an FP16 GEMM (cp.async, ldmatrix, mma.sync m16n8k16) and a fused FlashAttention forward. Pick tile sizes, warp, lane and loop step, and the drawings update: block map, warps and subtiles, staged pipeline, shared-memory swizzle, register fragments. Looks like coloured notes on graph paper.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Shantell+Sans:wght@600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<header><nav id="tabs" aria-label="Kernels"></nav><h1 id="title"></h1><p id="intro"></p>
+<div id="cfg"></div><p id="msg" role="status"></p></header>
+<div id="pick"><div id="ranges"></div></div>
+<main id="sheet"></main>
+<script src="lib.js"></script>
+<!-- one script per kernel page -->
+<script src="kernels/k10.js"></script>
+<script src="kernels/flash_attention.js"></script>
+<script src="app.js"></script>
+</body></html>

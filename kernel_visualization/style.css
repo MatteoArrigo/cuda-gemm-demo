@@ -1,0 +1,39 @@
+/* Colours carry meaning, in the drawings and in the constants alike. */
+:root{color-scheme:light;--bg:#fbf3ee;--grid:#dfcabf;--ink:#1d1b1a;--soft:#5d5450;--card:#fffdfb;--mark:#ffe74a;
+ --warp:#1f7a63;  /* warps */
+ --mma:#2347c5;   /* m16n8 subtiles, k16 steps */
+ --chunk:#966800; /* 16 B chunks */
+ --copy:#007a85;  /* cp.async work */
+ --stage:#8a3aa8; /* stages, tiles along the loop */
+ --sel:#8a4b1f;   /* what the selected warp reads */
+ --red:#c8171e;   /* the selected thread */
+ --load:#7fe0dc;--calc:#d9a577}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 'Atkinson Hyperlegible',Verdana,sans-serif;overflow-x:clip}
+header,main,#ranges{max-width:1480px;margin:auto;padding-inline:16px}
+h1,h2{font-family:'Shantell Sans','Comic Sans MS',cursive;line-height:1.1;margin:0}
+h1{font-size:30px;color:var(--red);margin-top:10px}h2{font-size:19px;margin-bottom:6px}
+p{margin:4px 0;max-width:110ch}code,dt,.n{font-family:ui-monospace,Consolas,monospace;font-size:.94em}code{overflow-wrap:anywhere}
+nav{display:flex;gap:18px;padding-top:8px}nav a{color:var(--ink);padding:8px 0;text-decoration:none;border-bottom:3px solid transparent}nav a[aria-current]{border-color:var(--red);font-weight:700}
+#cfg{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:8px;align-items:end}
+fieldset{border:0;padding:0;margin:0}legend,#cfg label{font-weight:700;padding:0;font-size:14px}
+#cfg button,#preset{font:inherit;min-height:34px;min-width:38px;padding:0 8px;border:1.5px solid var(--ink);background:var(--card);color:var(--ink);cursor:pointer;margin-right:-1.5px}
+#preset{display:block;max-width:100%}
+#cfg button[aria-pressed=true]{background:var(--ink);color:#fff}#cfg button.adj{border-style:dashed;color:var(--soft)}
+:focus-visible{outline:3px solid var(--mma);outline-offset:2px}
+#msg{min-height:1.4em;font-size:14px;color:var(--soft)}#msg.hot{color:var(--red);font-weight:700}
+#pick{position:sticky;top:0;z-index:2;background:var(--card);border-block:2px solid var(--ink)}
+#ranges{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:0 14px;padding-block:4px}
+#ranges label{font-size:13.5px;white-space:nowrap}#ranges input{display:block;width:100%;height:22px;accent-color:var(--red);margin:0}
+main{display:flex;flex-wrap:wrap;gap:22px 34px;align-items:flex-start;padding-block:16px 48px}
+section,.col{flex:0 1 auto;max-width:100%}.col{display:grid;gap:22px}section.text{flex:1 1 380px;max-width:760px}
+.scroll{overflow-x:auto}svg{display:block}svg text{font-family:'Atkinson Hyperlegible',Verdana,sans-serif;font-size:12px;fill:var(--ink)}
+[data-set]{cursor:pointer;pointer-events:all}
+.cap{width:0;min-width:100%;font-size:14px;color:var(--soft);margin-top:4px}
+.row{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:flex-start}.row>div{max-width:100%}
+.const{display:grid;justify-content:start;grid-template-columns:auto auto auto auto;gap:2px 10px;margin:0;font-size:14.5px;align-items:baseline}
+.const .n{text-align:right;font-weight:700}.const .f{font-family:ui-monospace,Consolas,monospace;font-size:.9em}.const .u{color:var(--soft)}
+.c-warp{color:var(--warp)}.c-mma{color:var(--mma)}.c-chunk{color:var(--chunk)}.c-copy{color:var(--copy)}.c-stage{color:var(--stage)}.c-red{color:var(--red)}.c-sel{color:var(--sel)}
+ol{margin:0;padding-left:22px}ol li{margin-bottom:7px}
+@media(max-width:900px){#pick{position:static}#ranges input{height:34px}.const{font-size:13px;gap:2px 6px}}
+@media(pointer:coarse){#cfg button,#preset{min-height:44px;min-width:44px}#ranges input{height:44px}}
