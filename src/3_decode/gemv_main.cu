@@ -1,6 +1,6 @@
 // gemv_main.cu — weight-only quantised GEMV / skinny GEMM for decode:  Y[M x N] = X[M x K] · W[N x K]^T
 //   ./gemv --impl w4|fp8|cublas --m 1 --n 4096 --k 4096 [--check] [--reps 50] [--warmup 10] [--no-flush]
-//   w4     = INT4 weights, FP16 group scales (g = 128), this repo's kernel   (src/gemv/wq_gemv.cuh)
+//   w4     = INT4 weights, FP16 group scales (g = 128), this repo's kernel   (src/3_decode/wq_gemv.cuh)
 //   fp8    = FP8 E4M3 weights, FP32 per-channel scales, this repo's kernel
 //   cublas = cublasGemmEx with the original FP16 weights (FP32 accumulate, FP16 out): the baseline
 // Prints one "RESULT ..." line. Two errors are reported and never mixed:
@@ -15,7 +15,7 @@
 #include <string>
 
 #include "common.cuh"
-#include "gemv/wq_gemv.cuh"
+#include "3_decode/wq_gemv.cuh"
 
 int main(int argc, char** argv) {
   int M = 1, N = 4096, K = 4096, reps = 50, warmup = 10;

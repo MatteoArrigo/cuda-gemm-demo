@@ -1,4 +1,4 @@
-// k10.js: src/kernels/10_mma_ptx.cuh with EDGE=0, GROUP=0, EPI=0.
+// k10.js: src/1_gemm/kernels/10_mma_ptx.cuh with EDGE=0, GROUP=0, EPI=0.
 {const {seq,fill,line,faint,mid,end,ink,bold,sm,kit,fig,loads,memLines,pipe,frag,consts,tint,list}=KV;
 const G=2048,LIM=99*1024; // example M = N = K; largest dynamic smem per block
 const colors={WM:'warp',WN:'warp',WARPS_N:'warp',NT:'warp',warp_m:'warp',warp_n:'warp',MI:'mma',NI:'mma',mi:'mma',ni:'mma',nj:'mma',kk:'mma',CA:'chunk',CB:'chunk',RPL:'chunk',A_CP:'copy',B_CP:'copy',STAGES:'stage',A_STAGE:'stage',B_STAGE:'stage',numK:'stage',kt:'stage'};

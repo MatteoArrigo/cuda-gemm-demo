@@ -1,6 +1,6 @@
 // ext_kernels.cu — C launchers over the project's kernels (compiled by nvcc, called from ext.cpp).
-#include "attention/flash_attn.cuh"
-#include "kernels/10_mma_ptx.cuh"
+#include "2_layer/flash_attn.cuh"
+#include "1_gemm/kernels/10_mma_ptx.cuh"
 
 // epi: 2 = bias, 3 = bias+GELU, 4 = bias+residual. All FP16, row-major. Y[M,N] = epi(X[M,K] W[K,N]).
 void ext_gemm_f16(const void* X, const void* W, void* Y, int M, int N, int K, int epi, const void* bias,

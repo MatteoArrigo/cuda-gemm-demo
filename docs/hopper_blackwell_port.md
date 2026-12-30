@@ -18,7 +18,7 @@ page records what would change, so the design intent is explicit rather than imp
 | `wgmma`, `tcgen05` / TMEM | **no** | sm_90a / sm_100a only |
 
 So half of the Hopper GEMM design can be built and measured here: the **TMA + mbarrier ring with a producer warp**.
-Kernel 15 ([`src/kernels/15_tma_ws.cuh`](../src/kernels/15_tma_ws.cuh), [cute_gemm.md](cute_gemm.md)) keeps kernel 10's
+Kernel 15 ([`src/1_gemm/kernels/15_tma_ws.cuh`](../src/1_gemm/kernels/15_tma_ws.cuh), [cute_gemm.md](cute_gemm.md)) keeps kernel 10's
 tiles and `mma.sync` consumers. It replaces the cp.async ring and its per-k-tile `__syncthreads` with 3 TMA issues
 from one lane plus full/empty mbarriers. Under ncu at 4096³ it needs **22 % fewer cycles than kernel 10, with the
 tensor pipe 94 % busy (kernel 10: 73 %, CUTLASS: 95 %)**, and it is 1.17–1.24× kernel 10 free-running. The half that

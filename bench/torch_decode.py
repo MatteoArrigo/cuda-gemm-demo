@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PyTorch baseline for paged decode attention (run with a torch cu12x environment, e.g. ~/venv-torch/bin/python).
 
-For each config "B,Hq,Hkv,D,ctx,page" (uniform lengths = ctx) it builds the same paged pool layout as src/decode_main.cu
+For each config "B,Hq,Hkv,D,ctx,page" (uniform lengths = ctx) it builds the same paged pool layout as src/3_decode/decode_main.cu
 ([num_pages, Hkv, page, D] FP16, shuffled pages, block table), then times separately:
   gather : pool[block_table] -> contiguous [B, Hkv, ctx, D] K and V (what a non-paged kernel needs first)
   sdpa   : F.scaled_dot_product_attention(q[B,Hq,1,D], k, v, enable_gqa=True) on the contiguous cache, with the

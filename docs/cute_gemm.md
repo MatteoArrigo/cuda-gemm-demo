@@ -4,7 +4,7 @@ Both kernels compute exactly what kernel 10 computes: FP16 × FP16 → FP32 GEMM
 `alpha·AB + beta·C` epilogue, and the same block and warp tiles. Kernel 14 changes **how the kernel is written**: every
 index formula becomes a CuTe layout. Kernel 15 changes **how data reaches shared memory and how the pipeline
 synchronises**: TMA, transaction-count mbarriers, and a producer warp. Code:
-[`src/kernels/14_cute_mma.cuh`](../src/kernels/14_cute_mma.cuh), [`src/kernels/15_tma_ws.cuh`](../src/kernels/15_tma_ws.cuh).
+[`src/1_gemm/kernels/14_cute_mma.cuh`](../src/1_gemm/kernels/14_cute_mma.cuh), [`src/1_gemm/kernels/15_tma_ws.cuh`](../src/1_gemm/kernels/15_tma_ws.cuh).
 
 ## 1. What limits kernel 10 (the starting point)
 

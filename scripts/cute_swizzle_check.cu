@@ -2,7 +2,7 @@
 // address kernel 10 computes by hand (10_mma_ptx.cuh: swzA / swzB). Host-only, exhaustive over every (row, col, stage)
 // of the tile configs used in the repo. Prints one line per layout and exits non-zero on the first mismatch.
 #include <cstdio>
-#include "kernels/14_cute_mma.cuh"
+#include "1_gemm/kernels/14_cute_mma.cuh"
 
 using namespace cute;
 

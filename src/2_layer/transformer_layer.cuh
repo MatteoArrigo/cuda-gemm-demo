@@ -14,10 +14,10 @@
 //   * layer_library : cuBLAS GEMMs + separate bias/GELU/residual kernels + unfused cuBLAS attention
 //                     (what you get by composing library calls; materialises the S x S scores).
 #pragma once
-#include "attention/attn_baseline.cuh"
-#include "attention/flash_attn.cuh"
+#include "2_layer/attn_baseline.cuh"
+#include "2_layer/flash_attn.cuh"
 #include "common.cuh"
-#include "kernels/10_mma_ptx.cuh"
+#include "1_gemm/kernels/10_mma_ptx.cuh"
 
 struct LayerDims {
   int B, S, H, D;

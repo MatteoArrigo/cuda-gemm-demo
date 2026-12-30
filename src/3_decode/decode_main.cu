@@ -14,7 +14,7 @@
 #include <string>
 
 #include "common.cuh"
-#include "decode/paged_decode.cuh"
+#include "3_decode/paged_decode.cuh"
 
 // Deterministic device-side fill: value = U[-1,1) * scale from a hash of (seed, index). Avoids staging GBs on the host.
 __host__ __device__ inline float hash_uniform(uint64_t seed, uint64_t i) {

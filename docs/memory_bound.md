@@ -27,7 +27,7 @@ weight format.*
 
 ## 1. Paged-KV decode attention with GQA
 
-Code: [`src/decode/paged_decode.cuh`](../src/decode/paged_decode.cuh), [`src/decode_main.cu`](../src/decode_main.cu).
+Code: [`src/3_decode/paged_decode.cuh`](../src/3_decode/paged_decode.cuh), [`src/3_decode/decode_main.cu`](../src/3_decode/decode_main.cu).
 Baselines: [`bench/torch_decode.py`](../bench/torch_decode.py). Sweep: [`bench/run_decode.py`](../bench/run_decode.py)
 → `results/decode_sweep.csv`.
 
@@ -125,7 +125,7 @@ timed rows of v1/v2/v3 passed the ragged-length check (`cpu_rel_err` ≤ 1e-3).
 
 ## 2. Weight-only quantised GEMV: W4A16 (INT4, group 128) and W8A16 (FP8 per-channel)
 
-Code: [`src/gemv/wq_gemv.cuh`](../src/gemv/wq_gemv.cuh), [`src/gemv_main.cu`](../src/gemv_main.cu). Sweep:
+Code: [`src/3_decode/wq_gemv.cuh`](../src/3_decode/wq_gemv.cuh), [`src/3_decode/gemv_main.cu`](../src/3_decode/gemv_main.cu). Sweep:
 `bench/run_gemv_norm.py gemv` → `results/gemv_sweep.csv`.
 
 * **Tensor Cores even at M = 1.** `Yᵀ = W · Xᵀ` with W as the `mma.m16n8k16` A operand and up to 8 tokens per MMA.
@@ -189,7 +189,7 @@ others) switch to shared-memory-staged GEMM tiles well before the roofline cross
 
 ## 3. Fused residual add + RMSNorm + per-token FP8 quantisation
 
-Code: [`src/norm/fused_norm.cuh`](../src/norm/fused_norm.cuh), [`src/norm_main.cu`](../src/norm_main.cu). Baselines:
+Code: [`src/3_decode/fused_norm.cuh`](../src/3_decode/fused_norm.cuh), [`src/3_decode/norm_main.cu`](../src/3_decode/norm_main.cu). Baselines:
 [`bench/torch_norm.py`](../bench/torch_norm.py). Sweep: `bench/run_gemv_norm.py norm` → `results/norm_sweep.csv`.
 
 ```

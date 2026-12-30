@@ -29,7 +29,7 @@
 #include <cstring>
 #include <sstream>
 
-#include "multigpu/mg_common.cuh"
+#include "4_multigpu/mg_common.cuh"
 
 __global__ void gelu_kernel(__half* z, size_t n) {
   for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n; i += (size_t)gridDim.x * blockDim.x) {

@@ -6,7 +6,7 @@
 ## 1. The fused layer vs composed cuBLAS calls
 LayerNorm → QKV GEMM(+bias) → causal attention reading the packed QKV buffer → output GEMM(+bias+residual) → LayerNorm →
 MLP GEMM(+bias+GELU) → GEMM(+bias+residual): 7 kernels, FP16 activations end to end
-([`src/layer/transformer_layer.cuh`](../src/layer/transformer_layer.cuh), [`src/layer_main.cu`](../src/layer_main.cu)).
+([`src/2_layer/transformer_layer.cuh`](../src/2_layer/transformer_layer.cuh), [`src/2_layer/layer_main.cu`](../src/2_layer/layer_main.cu)).
 The baseline is the standard composition: cuBLAS GEMMs + separate bias/GELU/residual kernels + unfused attention.
 Raw data: [`results/layer_sweep.csv`](../results/layer_sweep.csv).
 

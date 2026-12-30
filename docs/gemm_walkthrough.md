@@ -48,36 +48,36 @@ Full data, including LLM shapes (4096×11008×4096, 4096×4096×11008, 2048×819
 * Kernel numbering differs slightly from the original plan: the vectorization and warp-tiling steps of "kernel 6" are kernels 6 and 7, so async pipeline = 8, WMMA = 9, PTX = 10.
 
 ## The steps
-Row-major everywhere: `C = alpha·A·B + beta·C`, A is M×K, B K×N, C M×N. cuBLAS is column-major, so the baselines compute `Cᵀ = Bᵀ·Aᵀ` with swapped operands (`src/baselines.cuh`). FP32 baseline is `cublasSgemm` in `CUBLAS_DEFAULT_MATH` (no TF32).
+Row-major everywhere: `C = alpha·A·B + beta·C`, A is M×K, B K×N, C M×N. cuBLAS is column-major, so the baselines compute `Cᵀ = Bᵀ·Aᵀ` with swapped operands (`src/1_gemm/baselines.cuh`). FP32 baseline is `cublasSgemm` in `CUBLAS_DEFAULT_MATH` (no TF32).
 
-### 1. Naive — [`01_naive.cuh`](../src/kernels/01_naive.cuh) (0.13 TFLOPS, 1.9% of cuBLAS)
+### 1. Naive — [`01_naive.cuh`](../src/1_gemm/kernels/01_naive.cuh) (0.13 TFLOPS, 1.9% of cuBLAS)
 One thread per C element; `threadIdx.x` indexes the **row**, so a warp's loads of A are K floats apart and stores of C are N floats apart (uncoalesced, 32 sectors per request). ncu: stall `lg_throttle` = 165 cycles/issue (LSU queue saturated by uncoalesced requests), FMA pipe 1%.
 
-### 2. Coalescing — [`02_coalesced.cuh`](../src/kernels/02_coalesced.cuh) (0.49, 7.2%)
+### 2. Coalescing — [`02_coalesced.cuh`](../src/1_gemm/kernels/02_coalesced.cuh) (0.49, 7.2%)
 `threadIdx.x` indexes the column: A is a warp-broadcast, B and C are 128-byte contiguous. Only the thread mapping changed (3.7× in this run). ncu: `lg_throttle` 165 → 16.6, FMA pipe 8%. Next limiter: every thread still re-reads K values of A and B from global/L2.
 
-### 3. Shared-memory tiling — [`03_smem_tiling.cuh`](../src/kernels/03_smem_tiling.cuh) (0.88, 13%)
+### 3. Shared-memory tiling — [`03_smem_tiling.cuh`](../src/1_gemm/kernels/03_smem_tiling.cuh) (0.88, 13%)
 32×32 tiles of A and B staged in shared memory, reused 32×. Now shared-memory instruction issue dominates: 2 LDS per FFMA (SASS: 32 scalar `LDS` per 33 `FFMA`, [`docs/sass_summary.md`](sass_summary.md)); ncu: top stall `mio_throttle` = 23, FMA pipe 8%, 9.0 GB DRAM traffic.
 
-### 4. 1D register blocking — [`04_regblock_1d.cuh`](../src/kernels/04_regblock_1d.cuh) (2.55, 37.5%)
+### 4. 1D register blocking — [`04_regblock_1d.cuh`](../src/1_gemm/kernels/04_regblock_1d.cuh) (2.55, 37.5%)
 Each thread computes 8 outputs of a column: one `Bs` load feeds 8 FFMAs → (8+1)/8 LDS per FFMA. ncu: `mio_throttle` 23 → 8, FMA pipe 25%, DRAM 9.0 → 4.6 GB.
 
-### 5. 2D register blocking — [`05_regblock_2d.cuh`](../src/kernels/05_regblock_2d.cuh) (5.27, 77.5%)
+### 5. 2D register blocking — [`05_regblock_2d.cuh`](../src/1_gemm/kernels/05_regblock_2d.cuh) (5.27, 77.5%)
 8×8 outer product per thread, 128×128×8 block tile: 16 LDS per 64 FFMA. SASS: 576 FFMA in the unrolled loop, still 72 scalar `LDG`. ncu: FMA pipe 59%, but **268 M shared-load bank conflicts** (A read down a column of `As[m][k]`).
 
-### 6. Vectorized loads + conflict-free layout — [`06_vectorized.cuh`](../src/kernels/06_vectorized.cuh) (6.30, 92.7%)
+### 6. Vectorized loads + conflict-free layout — [`06_vectorized.cuh`](../src/1_gemm/kernels/06_vectorized.cuh) (6.30, 92.7%)
 `float4` global loads (`LDG.E.128`), A stored transposed with +4 padding so each thread's 4 rows are one `LDS.128`, and the thread→column mapping split into two 4-wide bands so a quarter-warp's `LDS.128` covers 128 contiguous bytes. SASS: 18 `LDG.E.128`, 32 `LDS.128`, 0 `LDL/STL`. ncu: conflicts **268 M → 4,483**, FMA pipe 69%; top stall is now `not_selected` (scheduler saturated: issue/FMA-bound).
 
-### 7. Explicit warp tiling — [`07_warptile.cuh`](../src/kernels/07_warptile.cuh) (5.99, 88%)
+### 7. Explicit warp tiling — [`07_warptile.cuh`](../src/1_gemm/kernels/07_warptile.cuh) (5.99, 88%)
 Block 128×128 → 8 warps of 32×64 → lanes 4×8 of 2×2 sub-tiles of 4×4. **No measurable gain over kernel 6** (within noise); ncu agrees (FMA pipe 69%, IPC 2.69 vs 2.72). Its value is structural: it is the hierarchy the Tensor Core kernels use.
 
-### 8. cp.async multi-stage pipeline — [`08_async_pipeline.cuh`](../src/kernels/08_async_pipeline.cuh) (6.46, 94.9%)
+### 8. cp.async multi-stage pipeline — [`08_async_pipeline.cuh`](../src/1_gemm/kernels/08_async_pipeline.cuh) (6.46, 94.9%)
 `cp.async.cg` (SASS `LDGSTS`) into a ring of S shared-memory stages; copy of tile k+S−1 overlaps compute on tile k. 2/3/4 stages (ids 82/8/84) are all within noise at 4096³, ncu confirms it is issue/FMA-bound, not latency-bound: FMA pipe 76%, IPC 3.02. It still has 135 M shared-load bank conflicts; padding the A tile removes them (→ 5) but gives no speedup because the larger stage halves SM residency (see [`docs/ncu_findings.md`](ncu_findings.md), `results/k8_padding_ablation.csv`). cuBLAS runs a CUTLASS-derived 128×64 SIMT kernel with the same ~69% FMA utilisation but 5× less DRAM traffic (419 MB vs 2.3 GB): L2-aware block ordering is the next step (not done).
 
-### 9. Tensor Cores with WMMA — [`09_wmma.cuh`](../src/kernels/09_wmma.cuh) (27.7 TFLOPS, 104.8% of cuBLAS)
+### 9. Tensor Cores with WMMA — [`09_wmma.cuh`](../src/1_gemm/kernels/09_wmma.cuh) (27.7 TFLOPS, 104.8% of cuBLAS)
 FP16 in, FP32 accumulate, 16×16×16 fragments, 128×128×32 block, padded shared memory, synchronous loads. SASS: 32 `HMMA`; the compiler emitted `LDSM` (ldmatrix) for the fragment loads itself. ncu: tensor pipe 78%, top stall `long_scoreboard` (synchronous global loads), 9.8 M smem store conflicts.
 
-### 10. `ldmatrix` + `mma.sync.m16n8k16` + swizzle + cp.async — [`10_mma_ptx.cuh`](../src/kernels/10_mma_ptx.cuh) (30.7 TFLOPS, 116% of cuBLAS GemmEx, ~94% of CUTLASS)
+### 10. `ldmatrix` + `mma.sync.m16n8k16` + swizzle + cp.async — [`10_mma_ptx.cuh`](../src/1_gemm/kernels/10_mma_ptx.cuh) (30.7 TFLOPS, 116% of cuBLAS GemmEx, ~94% of CUTLASS)
 XOR-swizzled shared memory (derivation in the file header) for conflict-free `ldmatrix`, `.trans` variant for B, 3-stage cp.async pipeline, tuned tile 256×128×32 / warp 64×64. SASS: 128 `HMMA`, 32 `LDSM` (including `.MT88` transposed), 24 `LDGSTS.E.BYPASS.128`, 0 spills. Tuning sweep over 8 configs + stage ablation: [`results/tuning_mma_ptx.csv`](../results/tuning_mma_ptx.csv). ncu: shared-memory conflicts **1,827** over 35.7 M wavefronts (swizzle works), `sm__pipe_tensor_op_hmma_cycles_active` **74%** vs cuBLAS 87% / CUTLASS 95%, 190 regs/thread → achieved occupancy 16.6%, stalls `wait`, `math_pipe_throttle`, `barrier`.
 
 ```mermaid
@@ -89,7 +89,7 @@ flowchart LR
 ```
 
 ## Stretch goals (kernel 10 extensions)
-All three are template parameters of [`10_mma_ptx.cuh`](../src/kernels/10_mma_ptx.cuh); the aligned fast path of the tuned kernel is unchanged. Data: [`results/stretch_sweep.csv`](../results/stretch_sweep.csv) (5 interleaved rounds, all 42 points pass `--check`).
+All three are template parameters of [`10_mma_ptx.cuh`](../src/1_gemm/kernels/10_mma_ptx.cuh); the aligned fast path of the tuned kernel is unchanged. Data: [`results/stretch_sweep.csv`](../results/stretch_sweep.csv) (5 interleaved rounds, all 42 points pass `--check`).
 
 * **Arbitrary M (N, K multiples of 8).** `cp.async` with `src-size = 0` zero-fills out-of-range 16-byte chunks, so ragged tiles add zeros; epilogue stores are guarded. N and K must be multiples of 8 (16-byte aligned rows), the same alignment rule cuBLAS needs for tensor-op paths; fully arbitrary N/K would need scalar edge handling (not done). Verified with `--check` on 1001×1000×1000, 333×520×72, 999×1032×520, 4000³, 3001×5000×2000.
 * **Fused epilogue** `relu(alpha·AB + beta·C + bias[col])` (id 11) vs the same GEMM followed by a separate bias+ReLU kernel (id 12). The unfused pass re-reads and re-writes all of C, so its cost is ≈ 8·M·N bytes / DRAM bandwidth; the measured gaps match that prediction (table). ncu: fusing costs nothing in the GEMM (31.28 vs 31.25 TFLOPS under ncu).
@@ -123,7 +123,7 @@ All three are template parameters of [`10_mma_ptx.cuh`](../src/kernels/10_mma_pt
 | 3001x5000x2000 | 29.3 (108%) | 27.1 | 36.6 |
 
 
-## FP8 (E4M3): kernel 13 — [`13_fp8_mma.cuh`](../src/kernels/13_fp8_mma.cuh)
+## FP8 (E4M3): kernel 13 — [`13_fp8_mma.cuh`](../src/1_gemm/kernels/13_fp8_mma.cuh)
 `mma.sync.m16n8k32` E4M3 with FP32 accumulate: twice the math per instruction. The A/B fragment layouts coincide with the
 FP16 `ldmatrix` path when B is stored `[N][K]`, so the swizzle and pipeline carry over unchanged; alpha carries the
 per-tensor dequantisation scale. Raw output: [`results/fp8_results.txt`](../results/fp8_results.txt).

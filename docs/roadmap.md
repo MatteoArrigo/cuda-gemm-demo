@@ -1,6 +1,6 @@
 # Roadmap: FlashAttention-2 backward (design note, not implemented)
 
-The repo has a fused attention **forward** ([attention.md](attention.md), `src/attention/flash_attn.cuh`). This note
+The repo has a fused attention **forward** ([attention.md](attention.md), `src/2_layer/flash_attn.cuh`). This note
 designs the backward pass that training would need, sized for the hardware here (sm_120: about 100 KB of shared memory
 per SM, 64 K registers, `mma.sync` m16n8k16, no wgmma). Nothing below is measured. There are no performance numbers
 here because none exist yet.

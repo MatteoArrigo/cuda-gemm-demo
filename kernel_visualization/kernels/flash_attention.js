@@ -1,4 +1,4 @@
-// flash_attention.js: src/attention/flash_attn.cuh, FlashAttention-style forward.
+// flash_attention.js: src/2_layer/flash_attn.cuh, FlashAttention-style forward.
 {const {seq,fill,line,faint,mid,end,ink,bold,sm,kit,fig,loads,memLines,pipe,frag,consts,tint,list}=KV;
 const B=2,H=16,S=2048; // example sizes
 const colors={NW:'warp',NTH:'warp',w:'warp',S_KT:'mma',S_NT:'mma',O_KT:'mma',O_NT:'mma',kk:'mma',nj:'mma',kc:'mma',dj:'mma',CD:'chunk',Q_CP:'copy',KV_CP:'copy',KV_TILE:'stage',nkv:'stage',j:'stage'};

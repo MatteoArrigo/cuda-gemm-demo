@@ -1,8 +1,8 @@
 # Fused attention (FlashAttention-style) — design, correctness, evidence
 
-Source: [`src/attention/flash_attn.cuh`](../src/attention/flash_attn.cuh) (kernel + launcher),
-[`attn_baseline.cuh`](../src/attention/attn_baseline.cuh) (unfused cuBLAS pipeline = baseline and reference),
-[`src/attn_main.cu`](../src/attn_main.cu) (check + benchmark), [`bench/run_attn.py`](../bench/run_attn.py) (sweep).
+Source: [`src/2_layer/flash_attn.cuh`](../src/2_layer/flash_attn.cuh) (kernel + launcher),
+[`attn_baseline.cuh`](../src/2_layer/attn_baseline.cuh) (unfused cuBLAS pipeline = baseline and reference),
+[`src/2_layer/attn_main.cu`](../src/2_layer/attn_main.cu) (check + benchmark), [`bench/run_attn.py`](../bench/run_attn.py) (sweep).
 FP16 in / FP16 out, FP32 softmax statistics and accumulation, head dim 64 or 128, causal or full, any sequence length, strided Q/K/V/O.
 
 ## Dataflow (one thread block = 64–128 query rows; one warp = 16 rows)

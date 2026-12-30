@@ -4,10 +4,10 @@
 // FP32 accumulate) computes the same products; plus an FP64 CPU recheck of 512 samples.
 #include <cuda_fp8.h>
 #include <cstring>
-#include "baselines.cuh"
+#include "1_gemm/baselines.cuh"
 #include "common.cuh"
-#include "kernels/10_mma_ptx.cuh"
-#include "kernels/13_fp8_mma.cuh"
+#include "1_gemm/kernels/10_mma_ptx.cuh"
+#include "1_gemm/kernels/13_fp8_mma.cuh"
 
 __global__ void f32_to_e4m3(const float* in, uint8_t* out, size_t n, float scale) {
   size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x;

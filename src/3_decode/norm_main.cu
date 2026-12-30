@@ -17,7 +17,7 @@
 #include <string>
 
 #include "common.cuh"
-#include "norm/fused_norm.cuh"
+#include "3_decode/fused_norm.cuh"
 
 static double fp16_ulp(double a) { // spacing of FP16 values around |a| (10 mantissa bits, min exp -14)
   a = std::fabs(a);

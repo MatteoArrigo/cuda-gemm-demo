@@ -5,7 +5,7 @@
 // This is what PyTorch's "math" SDPA path does. It is also the independent reference for the fused kernel.
 #pragma once
 #include "common.cuh"
-#include "flash_attn.cuh"
+#include "2_layer/flash_attn.cuh"
 
 // One block per row. 3 passes over the row (max, sum, write) -- the row stays in L1/L2 so the kernel is
 // close to a pure read+write of S, i.e. a fair, not a strawman, baseline. Requires Skv % 2 == 0.

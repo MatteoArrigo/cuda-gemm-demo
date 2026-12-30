@@ -3,7 +3,7 @@
 #include <cstring>
 #include <string>
 
-#include "layer/transformer_layer.cuh"
+#include "2_layer/transformer_layer.cuh"
 
 static __half* upload(const std::vector<float>& h) { // upload(h) := new device FP16 copy of h
   __half* d;

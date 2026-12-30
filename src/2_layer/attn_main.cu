@@ -5,8 +5,8 @@
 #include <cstring>
 #include <string>
 
-#include "attention/attn_baseline.cuh"
-#include "attention/flash_attn.cuh"
+#include "2_layer/attn_baseline.cuh"
+#include "2_layer/flash_attn.cuh"
 #include "common.cuh"
 
 int main(int argc, char** argv) {

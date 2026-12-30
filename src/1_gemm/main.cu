@@ -5,25 +5,25 @@
 #include <functional>
 #include <string>
 
-#include "baselines.cuh"
+#include "1_gemm/baselines.cuh"
 #include "common.cuh"
 #ifdef WITH_CUTLASS
-#include "cutlass_gemm.cuh"
+#include "1_gemm/cutlass_gemm.cuh"
 #endif
 // ---- kernels are registered below; each step of the project adds one include + one entry ----
-#include "kernels/01_naive.cuh"
-#include "kernels/02_coalesced.cuh"
-#include "kernels/03_smem_tiling.cuh"
-#include "kernels/04_regblock_1d.cuh"
-#include "kernels/05_regblock_2d.cuh"
-#include "kernels/06_vectorized.cuh"
-#include "kernels/07_warptile.cuh"
-#include "kernels/08_async_pipeline.cuh"
-#include "kernels/09_wmma.cuh"
-#include "kernels/10_mma_ptx.cuh"
-#include "kernels/15_tma_ws.cuh"
+#include "1_gemm/kernels/01_naive.cuh"
+#include "1_gemm/kernels/02_coalesced.cuh"
+#include "1_gemm/kernels/03_smem_tiling.cuh"
+#include "1_gemm/kernels/04_regblock_1d.cuh"
+#include "1_gemm/kernels/05_regblock_2d.cuh"
+#include "1_gemm/kernels/06_vectorized.cuh"
+#include "1_gemm/kernels/07_warptile.cuh"
+#include "1_gemm/kernels/08_async_pipeline.cuh"
+#include "1_gemm/kernels/09_wmma.cuh"
+#include "1_gemm/kernels/10_mma_ptx.cuh"
+#include "1_gemm/kernels/15_tma_ws.cuh"
 #ifdef WITH_CUTLASS
-#include "kernels/14_cute_mma.cuh"
+#include "1_gemm/kernels/14_cute_mma.cuh"
 #endif
 //@@KERNEL_INCLUDES@@
 

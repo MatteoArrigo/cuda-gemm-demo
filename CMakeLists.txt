@@ -27,7 +27,7 @@ if(NOT MULTIGPU_ONLY)
 option(WITH_CUTLASS "Build the CUTLASS FP16 baseline" ON)
 set(CUTLASS_DIR "" CACHE PATH "Local CUTLASS checkout (optional)")
 
-add_executable(gemm src/main.cu)
+add_executable(gemm src/1_gemm/main.cu)
 target_include_directories(gemm PRIVATE include src)
 target_link_libraries(gemm PRIVATE CUDA::cublas)
 
@@ -52,26 +52,26 @@ add_executable(peaks scripts/peaks.cu)
 target_include_directories(peaks PRIVATE include)
 
 # Fused attention (FlashAttention-style) benchmark + unfused cuBLAS baseline
-add_executable(attn src/attn_main.cu)
+add_executable(attn src/2_layer/attn_main.cu)
 target_include_directories(attn PRIVATE include src)
 target_link_libraries(attn PRIVATE CUDA::cublas)
 
 # End-to-end transformer layer: fused (this project's kernels) vs library composition
-add_executable(layer src/layer_main.cu)
+add_executable(layer src/2_layer/layer_main.cu)
 target_include_directories(layer PRIVATE include src)
 target_link_libraries(layer PRIVATE CUDA::cublas)
 
 # FP8 (E4M3) Tensor Core GEMM check + benchmark
-add_executable(gemm_fp8 src/fp8_main.cu)
+add_executable(gemm_fp8 src/1_gemm/fp8_main.cu)
 target_include_directories(gemm_fp8 PRIVATE include src)
 target_link_libraries(gemm_fp8 PRIVATE CUDA::cublas)
 
 # Decode attention over a paged KV cache (GQA, flash-decoding split-K) — memory-bound
-add_executable(decode src/decode_main.cu)
+add_executable(decode src/3_decode/decode_main.cu)
 target_include_directories(decode PRIVATE include src)
 
 # Weight-only quantised GEMV / skinny GEMM (W4A16 group-128, W8A16 FP8 per-channel) vs cuBLAS FP16 — memory-bound
-add_executable(gemv src/gemv_main.cu)
+add_executable(gemv src/3_decode/gemv_main.cu)
 target_include_directories(gemv PRIVATE include src)
 target_link_libraries(gemv PRIVATE CUDA::cublas)
 # Optional: OpenMP parallelises the offline weight packing on the host. OpenMP::OpenMP_CXX only adds its flag to .cpp
@@ -83,7 +83,7 @@ if(OpenMP_CXX_FOUND)
 endif()
 
 # Fused residual-add + RMSNorm + per-token FP8 quantisation vs three separate kernels — memory-bound
-add_executable(norm src/norm_main.cu)
+add_executable(norm src/3_decode/norm_main.cu)
 target_include_directories(norm PRIVATE include src)
 
 # Exhaustive host-side proof that kernel 14's CuTe smem layouts equal kernel 10's hand-written XOR swizzle
@@ -110,9 +110,9 @@ if(NCCL_INCLUDE_DIR AND NCCL_LIBRARY)
   get_filename_component(NCCL_LIB_DIR ${NCCL_LIBRARY} DIRECTORY)
   foreach(t nccl_allreduce tp_mlp)
     if(t STREQUAL nccl_allreduce)
-      add_executable(${t} src/multigpu/allreduce_bench.cu)
+      add_executable(${t} src/4_multigpu/allreduce_bench.cu)
     else()
-      add_executable(${t} src/multigpu/tp_mlp.cu)
+      add_executable(${t} src/4_multigpu/tp_mlp.cu)
     endif()
     target_include_directories(${t} PRIVATE include src ${NCCL_INCLUDE_DIR})
     target_link_libraries(${t} PRIVATE ${NCCL_LIBRARY} CUDA::cublas)

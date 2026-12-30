@@ -13,7 +13,7 @@ Every program also runs with a single rank. That is how the code paths and check
 
 ## 1. All-reduce bandwidth: what is measured
 
-`src/multigpu/allreduce_bench.cu` (`nccl_allreduce`): one process, one communicator per GPU (`ncclCommInitAll`),
+`src/4_multigpu/allreduce_bench.cu` (`nccl_allreduce`): one process, one communicator per GPU (`ncclCommInitAll`),
 every collective issued for all ranks inside `ncclGroupStart/End`. For each message size from 4 KB to 512 MB:
 
 * **check first**. Every rank fills element *i* with `(i mod 7) + rank`. After the all-reduce, every element of every
@@ -37,7 +37,7 @@ messages are latency-bound (a fixed cost per call). Large ones approach the link
 
 ## 2. Tensor-parallel MLP (Megatron-style)
 
-`src/multigpu/tp_mlp.cu` (`tp_mlp`): `Y = GELU(X W1) W2`, X [M][H], W1 [H][F], W2 [F][H], FP16 with FP32
+`src/4_multigpu/tp_mlp.cu` (`tp_mlp`): `Y = GELU(X W1) W2`, X [M][H], W1 [H][F], W2 [F][H], FP16 with FP32
 accumulation (cuBLAS GemmEx), over p ranks:
 
 ```

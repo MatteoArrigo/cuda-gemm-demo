@@ -13,7 +13,7 @@
 // FP16 and FP32), on the device, once per size before timing.
 #include <cstring>
 
-#include "multigpu/mg_common.cuh"
+#include "4_multigpu/mg_common.cuh"
 
 template <typename T> __global__ void fill_kernel(T* p, size_t n, int rank) {
   for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n; i += (size_t)gridDim.x * blockDim.x)
