@@ -26,9 +26,22 @@ namespace k15 {
 constexpr int BM = 256, BN = 128, BK = 32, WM = 64, WN = 64, STAGES = 4;
 // CONSUMERS := mma warps, NT := + 1 producer warp
 constexpr int CONSUMERS = (BM / WM) * (BN / WN), NT = (CONSUMERS + 1) * 32;
-constexpr int A_STAGE = BM * BK, B_HALF = BK * 64, B_STAGE = 2 * B_HALF;       // halves
+// B_BOX_N := columns per B box: 64 halves = 128 bytes, the widest row SWIZZLE_128B can cover
+constexpr int B_BOX_N = 64, B_BOXES = BN / B_BOX_N;                            // B_BOXES := TMA boxes per B tile
+constexpr int A_STAGE = BM * BK, B_BOX = BK * B_BOX_N, B_STAGE = B_BOXES * B_BOX; // halves
 constexpr int STAGE_BYTES = (A_STAGE + B_STAGE) * 2;                           // 24 KB
 constexpr size_t kSmem = (size_t)STAGES * STAGE_BYTES + 2 * STAGES * 8 + 1024; // + barriers + alignment slack
+
+// A's swizzle is fixed for 64-byte rows (32 halves), both in the tensor map (SWIZZLE_64B) and in the ldmatrix address.
+static_assert(BK == 32, "BK is tied to A's 64B swizzle");
+// The B tile is loaded as whole boxes; a remainder would never be copied, and the consumers would read stale data.
+static_assert(BN % B_BOX_N == 0, "BN must be a multiple of the B box width");
+// A is loaded as one box per stage, and a TMA box has at most 256 elements per dimension.
+static_assert(BM <= 256, "the A tile must fit in one TMA box");
+// The consumer warps must cover the C tile exactly, or part of C would never be computed.
+static_assert(BM % WM == 0 && BN % WN == 0, "warp tiles must divide the block tile");
+// One mma covers 16 rows; one ldmatrix.x4.trans loads B for two n8 tiles.
+static_assert(WM % 16 == 0 && WN % 16 == 0, "warp tile must be a multiple of 16 x 16");
 
 __device__ __forceinline__ uint32_t saddr(const void* p) { return static_cast<uint32_t>(__cvta_generic_to_shared(p)); }
 __device__ __forceinline__ void mbar_init(uint64_t* b, uint32_t n) {
@@ -67,7 +80,7 @@ __global__ void __launch_bounds__(NT)
   // 1024-byte boundary for "row" in the formula to be the row inside the box.
   uint8_t* base = reinterpret_cast<uint8_t*>((reinterpret_cast<uintptr_t>(smem_raw) + 1023) & ~uintptr_t(1023));
   __half* As = reinterpret_cast<__half*>(base);                        // [STAGES][BM][BK]  (TMA 64B swizzle)
-  __half* Bs = As + STAGES * A_STAGE;                                  // [STAGES][2][BK][64] (TMA 128B swizzle)
+  __half* Bs = As + STAGES * A_STAGE;                                  // [STAGES][B_BOXES][BK][B_BOX_N] (128B swizzle)
   uint64_t* full = reinterpret_cast<uint64_t*>(Bs + STAGES * B_STAGE); // full[s] := "slot s holds data" (TMA tx count)
   uint64_t* empty = full + STAGES;                                     // empty[s] := "all consumers done with slot s"
 
@@ -89,8 +102,9 @@ __global__ void __launch_bounds__(NT)
         if (kt >= STAGES) mbar_wait(&empty[s], ((kt / STAGES) - 1) & 1); // all 8 consumers released slot s
         mbar_expect_tx(&full[s], STAGE_BYTES);
         tma_2d(As + s * A_STAGE, &mapA, kt * BK, bm * BM, &full[s]); // A box: {k, row}
-        tma_2d(Bs + s * B_STAGE, &mapB, bn * BN, kt * BK, &full[s]); // B boxes: {n, k}, two 64-column halves
-        tma_2d(Bs + s * B_STAGE + B_HALF, &mapB, bn * BN + 64, kt * BK, &full[s]);
+        #pragma unroll
+        for (int i = 0; i < B_BOXES; ++i) // B boxes: {n, k}, B_BOX_N columns each
+          tma_2d(Bs + s * B_STAGE + i * B_BOX, &mapB, bn * BN + i * B_BOX_N, kt * BK, &full[s]);
       }
     }
     return;
@@ -114,10 +128,10 @@ __global__ void __launch_bounds__(NT)
         ldmatrix_x4(fa[mi][0], fa[mi][1], fa[mi][2], fa[mi][3], &a[r * BK + ((c ^ ((r >> 1) & 3)) * 8)]);
       }
       #pragma unroll
-      for (int nj = 0; nj < NI / 2; ++nj) { // B: chunk c of 16 -> half c/8, slot c%8 ^ k%8
+      for (int nj = 0; nj < NI / 2; ++nj) { // B: chunk c of the tile row -> box c/8, slot c%8 ^ k%8
         const int r = kk + (l & 7) + 8 * (q & 1), c = (warp_n * WN) / 8 + 2 * nj + (q >> 1);
         ldmatrix_x4_trans(fb[2 * nj][0], fb[2 * nj][1], fb[2 * nj + 1][0], fb[2 * nj + 1][1],
-                          &b[(c >> 3) * B_HALF + r * 64 + (((c & 7) ^ (r & 7)) * 8)]);
+                          &b[(c >> 3) * B_BOX + r * B_BOX_N + (((c & 7) ^ (r & 7)) * 8)]);
       }
       #pragma unroll
       for (int mi = 0; mi < MI; ++mi)
@@ -192,7 +206,7 @@ inline void launch(const __half* A, const __half* B, float* C, int M, int N, int
   static CUtensorMap ma, mb;
   if (key.a != A || key.b != B || key.m != M || key.n != N || key.k != K) {
     ma = make_map(A, M, K, BM, BK, CU_TENSOR_MAP_SWIZZLE_64B);  // A [M][K], box 256 x 32 (64-byte rows)
-    mb = make_map(B, K, N, BK, 64, CU_TENSOR_MAP_SWIZZLE_128B); // B [K][N], box 32 x 64 (128-byte rows)
+    mb = make_map(B, K, N, BK, B_BOX_N, CU_TENSOR_MAP_SWIZZLE_128B); // B [K][N], box 32 x 64 (128-byte rows)
     key = {A, B, M, N, K};
   }
   static const bool ok = opt_in_smem(k15_tma_ws, kSmem);
