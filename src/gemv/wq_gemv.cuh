@@ -160,6 +160,7 @@ inline void launch_wq_gemm(int fmt, const void* w, const void* scales, const __h
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Offline quantisation + packing (host). W is [N][K] row-major FP32 (already FP16-representable in the runner).
+// Both packers run in parallel over 16-row tiles with OpenMP (serial, same result, if built without it).
 // Each packer also returns the dequantised weights deq[N][K] exactly as the kernel reconstructs them, for the FP64 check.
 // ---------------------------------------------------------------------------------------------------------------------
 // INT4: s = fp16(max|w_group| / 7), q = clamp(rint(w / s), -8, 7), deq = fp16(q * s).
@@ -169,22 +170,24 @@ inline void pack_w4(const std::vector<float>& W, int N, int K, std::vector<uint3
   scales.assign((size_t)NG * N, __float2half(1.f));
   deq.assign((size_t)N * K, 0.f);
   std::vector<uint8_t> u((size_t)N * K); // u[i] := q + 8, the unsigned 4-bit code of weight i
-  for (int n = 0; n < N; ++n)
-    for (int gi = 0; gi < NG; ++gi) {
-      float mx = 0;
-      for (int k = 0; k < 128; ++k) mx = std::max(mx, std::fabs(W[(size_t)n * K + gi * 128 + k]));
-      const __half sh = __float2half(mx > 0 ? mx / 7.f : 1.f); // sh := group scale (FP16, as stored)
-      const float s = __half2float(sh);
-      scales[(size_t)gi * N + n] = sh;
-      for (int k = 0; k < 128; ++k) {
-        const size_t i = (size_t)n * K + gi * 128 + k;
-        const int q = std::min(7, std::max(-8, (int)std::nearbyint(W[i] / s)));
-        u[i] = (uint8_t)(q + 8);
-        deq[i] = __half2float(__float2half((float)q * s));
-      }
-    }
   packed.assign((size_t)N * K / 8, 0u);
-  for (int rt = 0; rt < N / 16; ++rt)
+  // One iteration = one 16-row tile: quantise its rows, then pack them. Tiles share no output element, so no locking.
+  #pragma omp parallel for schedule(static)
+  for (int rt = 0; rt < N / 16; ++rt) {
+    for (int n = rt * 16; n < (rt + 1) * 16; ++n)
+      for (int gi = 0; gi < NG; ++gi) {
+        float mx = 0;
+        for (int k = 0; k < 128; ++k) mx = std::max(mx, std::fabs(W[(size_t)n * K + gi * 128 + k]));
+        const __half sh = __float2half(mx > 0 ? mx / 7.f : 1.f); // sh := group scale (FP16, as stored)
+        const float s = __half2float(sh);
+        scales[(size_t)gi * N + n] = sh;
+        for (int k = 0; k < 128; ++k) {
+          const size_t i = (size_t)n * K + gi * 128 + k;
+          const int q = std::min(7, std::max(-8, (int)std::nearbyint(W[i] / s)));
+          u[i] = (uint8_t)(q + 8);
+          deq[i] = __half2float(__float2half((float)q * s));
+        }
+      }
     for (int kb = 0; kb < K / 64; ++kb)
       for (int l = 0; l < 32; ++l)
         for (int i = 0; i < 4; ++i) {
@@ -199,6 +202,7 @@ inline void pack_w4(const std::vector<float>& W, int N, int K, std::vector<uint3
           }
           packed[(((size_t)rt * (K / 64) + kb) * 32 + l) * 4 + i] = v;
         }
+  }
 }
 
 // FP8 E4M3: s = max|w_row| / 448 (E4M3 max finite), q = e4m3(w / s) (round to nearest, saturating).
@@ -209,20 +213,22 @@ inline void pack_fp8(const std::vector<float>& W, int N, int K, std::vector<uint
   scales.assign(N, 1.f);
   q_val.assign((size_t)N * K, 0.f);
   std::vector<uint8_t> q((size_t)N * K);
-  for (int n = 0; n < N; ++n) {
-    float mx = 0;
-    for (int k = 0; k < K; ++k) mx = std::max(mx, std::fabs(W[(size_t)n * K + k]));
-    const float s = mx > 0 ? mx / 448.f : 1.f; // s := per-row scale
-    scales[n] = s;
-    for (int k = 0; k < K; ++k) {
-      const size_t i = (size_t)n * K + k;
-      const __nv_fp8_e4m3 f(W[i] / s);
-      q[i] = f.__x;
-      q_val[i] = (float)f;
-    }
-  }
   packed.assign((size_t)N * K, 0);
-  for (int rt = 0; rt < N / 16; ++rt)
+  // One iteration = one 16-row tile: quantise its rows, then pack them. Tiles share no output element, so no locking.
+  #pragma omp parallel for schedule(static)
+  for (int rt = 0; rt < N / 16; ++rt) {
+    for (int n = rt * 16; n < (rt + 1) * 16; ++n) {
+      float mx = 0;
+      for (int k = 0; k < K; ++k) mx = std::max(mx, std::fabs(W[(size_t)n * K + k]));
+      const float s = mx > 0 ? mx / 448.f : 1.f; // s := per-row scale
+      scales[n] = s;
+      for (int k = 0; k < K; ++k) {
+        const size_t i = (size_t)n * K + k;
+        const __nv_fp8_e4m3 f(W[i] / s);
+        q[i] = f.__x;
+        q_val[i] = (float)f;
+      }
+    }
     for (int kb = 0; kb < K / 32; ++kb)
       for (int l = 0; l < 32; ++l)
         for (int i = 0; i < 2; ++i) {
@@ -234,4 +240,5 @@ inline void pack_fp8(const std::vector<float>& W, int N, int K, std::vector<uint
               packed[(((size_t)rt * (K / 32) + kb) * 32 + l) * 16 + 8 * i + 2 * j + e] =
                   q[(size_t)(rt * 16 + rows[j]) * K + kbase + cols[j] + e];
         }
+  }
 }

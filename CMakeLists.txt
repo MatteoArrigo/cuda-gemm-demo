@@ -74,6 +74,13 @@ target_include_directories(decode PRIVATE include src)
 add_executable(gemv src/gemv_main.cu)
 target_include_directories(gemv PRIVATE include src)
 target_link_libraries(gemv PRIVATE CUDA::cublas)
+# Optional: OpenMP parallelises the offline weight packing on the host. OpenMP::OpenMP_CXX only adds its flag to .cpp
+# files, so it is passed to the host compiler of the .cu file by hand.
+find_package(OpenMP COMPONENTS CXX)
+if(OpenMP_CXX_FOUND)
+  target_compile_options(gemv PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=${OpenMP_CXX_FLAGS}>)
+  target_link_libraries(gemv PRIVATE OpenMP::OpenMP_CXX)
+endif()
 
 # Fused residual-add + RMSNorm + per-token FP8 quantisation vs three separate kernels — memory-bound
 add_executable(norm src/norm_main.cu)
